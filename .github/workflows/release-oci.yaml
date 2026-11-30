@@ -22,7 +22,11 @@ on:
 
 jobs:
   release-oci:
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@main
+    # Pinned to 3.1.0, the commit the former `@main` resolved to: this freezes current behaviour.
+    # Note: since release-oci 3.0.0 `dry_run` defaults to `auto` and this caller passes none, so a tag
+    # push publishes while a workflow_dispatch run rehearses (nothing is pushed). Whether a manual run
+    # should publish is the owner's decision.
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@f948f9046df140da56e4668dbb14411f08ceeab4 # 3.1.0
     permissions:
       contents: read
       packages: write
