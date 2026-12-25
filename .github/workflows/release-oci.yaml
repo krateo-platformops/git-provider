@@ -1,11 +1,3 @@
-# Publishes this repo's Helm charts on a release tag. The workflow itself is the org-wide reusable —
-# this file supplies only the triggers, so "identical across every chart repo" becomes structural
-# instead of a 137-line copy each repo has to keep in step by hand.
-#
-# The shared workflow also gates the publish on every chart-referenced image existing: a chart that
-# names an image which was never published used to publish cleanly and then ImagePullBackOff on every
-# install, with the symptom surfacing several layers from the cause
-# (krateo-platformops/oasgen-provider#62).
 name: release-oci
 
 on:
@@ -14,22 +6,32 @@ on:
   workflow_dispatch:
     inputs:
       chart_version:
-        description: "Chart version (CHART_VERSION). Default: the git tag."
-        required: false
+        description: "Chart version (CHART_VERSION). Required on a manual run: a branch name is not a version."
+        required: true
       app_version:
-        description: "App image version (APP_VERSION). Default: latest tag of the app repo."
+        description: "App image version (APP_VERSION). Default: the chart version, because one tag releases both."
         required: false
+      ref:
+        description: "The commit to package, as a full SHA. Default: the commit this run is on. Use the tag's commit to publish a chart whose tag run failed."
+        required: false
+      dry_run:
+        description: "Rehearse: run every check and push nothing. Untick to publish from a manual run."
+        type: boolean
+        default: true
 
 jobs:
   release-oci:
-    # Pinned to 3.1.0, the commit the former `@main` resolved to: this freezes current behaviour.
-    # Note: since release-oci 3.0.0 `dry_run` defaults to `auto` and this caller passes none, so a tag
-    # push publishes while a workflow_dispatch run rehearses (nothing is pushed). Whether a manual run
-    # should publish is the owner's decision.
-    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@f948f9046df140da56e4668dbb14411f08ceeab4 # 3.1.0
+    uses: krateo-platformops/.github/.github/workflows/release-oci.yaml@ce36739d7816d33c3169a60e0b806981116dcdbd # 3.17.0
     permissions:
       contents: read
       packages: write
     with:
-      chart_version: ${{ github.event.inputs.chart_version || '' }}
-      app_version: ${{ github.event.inputs.app_version || '' }}
+      # Required since release-oci 2.0.0. The installer installs these charts; no Marketplace index lists them.
+      index_channel: none
+      # Chart and image come from the same tag, so both versions are that tag. Left empty, the shared workflow
+      # would take the newest tag of the repository as the app version.
+      chart_version: ${{ github.event.inputs.chart_version || github.ref_name }}
+      app_version: ${{ github.event.inputs.app_version || github.event.inputs.chart_version || github.ref_name }}
+      ref: ${{ github.event.inputs.ref || '' }}
+      # A tag push publishes; a manual run rehearses unless dry_run is unticked.
+      dry_run: ${{ github.event_name == 'workflow_dispatch' && (inputs.dry_run && 'true' || 'false') || 'auto' }}
