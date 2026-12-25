@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/krateo-platformops/plumbing/conditions"
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
@@ -153,10 +154,35 @@ func TestObserveUnreachableTargetCommitIsReadyAssessed(t *testing.T) {
 	require.Equal(t, unreachableTargetCommitError(cr.Status.TargetCommitId, branch, f.target.URL).Error(), err.Error(),
 		"ReadyAssessed must not change the message")
 
+	// Only a change to the spec clears this, so Ready carries the shared permanent reason and not
+	// Unavailable, which readers take as "converging" (#38). The Ready message is the same plain
+	// sentence as the Synced one (#23).
 	ready := cr.GetCondition(commonv1.TypeReady)
-	require.Equal(t, commonv1.ReasonUnavailable, ready.Reason)
+	require.Equal(t, commonv1.ConditionReason(conditions.ReasonBlockedUntilSpecChange), ready.Reason)
+	require.Equal(t, "BlockedUntilSpecChange", string(ready.Reason), "the reason's spelling is shared across controllers")
 	require.Equal(t, metav1.ConditionFalse, ready.Status)
+	require.Equal(t, err.Error(), ready.Message)
+	require.Contains(t, ready.Message, "enableUpdate")
 	require.Equal(t, commonv1.ReasonReconcileError, cr.GetCondition(commonv1.TypeSynced).Reason)
+}
+
+// Control for the case above: the enableUpdate=true branch is cleared by the controller itself
+// (Update pushes again), so it keeps Unavailable. Ready is False in both, so a test that only
+// looked at the status would pass for either reason.
+func TestObserveUnreachableTargetCommitWithUpdatesStaysUnavailable(t *testing.T) {
+	f := newObserveFixture(t)
+	cr := f.syncedRepo()
+	cr.Spec.EnableUpdate = true
+	cr.Status.TargetCommitId = unreachableCommit
+
+	obs, err := newObserveExternal().Observe(context.Background(), cr)
+
+	require.NoError(t, err)
+	require.Equal(t, reconciler.ExternalObservation{ResourceExists: true, ResourceUpToDate: false}, obs)
+	ready := cr.GetCondition(commonv1.TypeReady)
+	require.Equal(t, metav1.ConditionFalse, ready.Status)
+	require.Equal(t, commonv1.ReasonUnavailable, ready.Reason)
+	require.NotEqual(t, commonv1.ConditionReason(conditions.ReasonBlockedUntilSpecChange), ready.Reason)
 }
 
 // An Observe that could not read the remote has not assessed Ready, so its error must stay plain:

@@ -26,6 +26,7 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/stretchr/testify/require"
 
+	"github.com/krateo-platformops/plumbing/conditions"
 	"github.com/krateo-platformops/plumbing/logger"
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
@@ -952,7 +953,7 @@ func TestController(t *testing.T) {
 						synced.Reason == commonv1.ReasonReconcileError
 				})
 				require.NoError(t, err)
-				require.Equal(t, commonv1.ReasonUnavailable, updated.GetCondition(commonv1.TypeReady).Reason)
+				require.Equal(t, commonv1.ConditionReason(conditions.ReasonBlockedUntilSpecChange), updated.GetCondition(commonv1.TypeReady).Reason)
 				require.Contains(t, updated.GetCondition(commonv1.TypeSynced).Message, "target commit")
 			},
 		},

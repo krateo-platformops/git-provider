@@ -71,6 +71,10 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 *   **`false` (Default):** The provider performs a "one-shot" execution. It clones the source, templates it, and pushes it to the destination once. Subsequent commits to the source repository will **not** trigger a new push to the destination.
 *   **`true`:** The provider continuously monitors the source repository. When newer commits are retrieved from the `fromRepo`, the provider performs updates on the repository specified in `toRepo`, re-applying templates and pushing the changes.
 
+**When the pushed commit is gone from the target.** If the target repository is recreated or its branch history is rewritten, the commit this `Repo` recorded in `status.targetCommitId` no longer exists there.
+*   With `enableUpdate: true` the provider pushes again. Until it has, `Ready` is `False` with reason `Unavailable` (the provider expects to clear it itself).
+*   With `enableUpdate: false` the provider does not push, because that is a decision for a person. `Ready` is `False` with reason `BlockedUntilSpecChange` and `Synced` is `False` with reason `ReconcileError`; both messages say what happened and the two ways out: set `enableUpdate: true`, or recreate the resource to pin the current history. Nothing but a change to the `Repo`'s own spec clears it, so tools that wait for `Ready` can treat this reason as a failure instead of waiting.
+
 ### `override`
 *   **`false` (Default - Additive):** The provider will only add new files and update existing templated files in the destination repository. It will leave other pre-existing files in the destination path untouched.
 *   **`true` (Destructive):** The provider will override the existing files in the destination repository with the files from the source repository. 

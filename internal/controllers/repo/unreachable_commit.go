@@ -2,7 +2,24 @@ package repo
 
 import (
 	"fmt"
+
+	"github.com/krateo-platformops/plumbing/conditions"
+	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
+
+// blockedUntilSpecChange is the Ready condition for a state that only a change to this object's own
+// spec clears: Ready=False with the shared reason conditions.ReasonBlockedUntilSpecChange. The
+// message says what the person has to change.
+func blockedUntilSpecChange(message string) commonv1.Condition {
+	return commonv1.Condition{
+		Type:               commonv1.TypeReady,
+		Status:             metav1.ConditionFalse,
+		LastTransitionTime: metav1.Now(),
+		Reason:             commonv1.ConditionReason(conditions.ReasonBlockedUntilSpecChange),
+		Message:            message,
+	}
+}
 
 // unreachableTargetCommitError reports a recorded target commit that the target branch can no
 // longer reach, when spec.enableUpdate forbids doing anything about it.
