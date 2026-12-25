@@ -30,6 +30,7 @@ type Repo struct {
 	t       testing.TB
 	repo    *git.Repository
 	commits int
+	branch  string
 	// URL is the repository's path, usable wherever the git client takes a remote URL.
 	URL string
 }
@@ -44,7 +45,7 @@ func NewRepo(t testing.TB, branch string) *Repo {
 	if err != nil {
 		t.Fatalf("initialising test repository: %v", err)
 	}
-	return &Repo{t: t, repo: r, URL: dir}
+	return &Repo{t: t, repo: r, URL: dir, branch: branch}
 }
 
 // Commit adds a commit with the given message on the current branch and returns its hash. Each
