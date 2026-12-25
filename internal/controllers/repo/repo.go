@@ -247,14 +247,19 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 			// resource was stranded with no path back. Here there is a real decision for a person
 			// to make, and reporting it until they make it is correct.
 			//
-			// failSync sets Ready=Unavailable. That is an assessment, not a failure to observe: the
-			// target was read and the pushed commit is not on it. ReadyAssessed keeps it, instead
-			// of the runtime replacing it with NotObserved.
+			// Ready is False with the reason BlockedUntilSpecChange, the shared reason for "only a
+			// change to this object's own spec clears this". Unavailable would say "converging",
+			// which is wrong: nothing the controller does clears this, and readers that wait on
+			// Ready (a composition's rollup, a Helm wait) would go on waiting until their timeout
+			// instead of failing at once (#38). This is an assessment, not a failure to observe:
+			// the target was read and the pushed commit is not on it. ReadyAssessed keeps it,
+			// instead of the runtime replacing it with NotObserved.
 			//
 			// The runtime also leaves a ReadyAssessed Ready alone on a Repo being deleted, so
 			// Deleting, which holds whatever the target answers, is set here for that case.
-			err := e.failSync(ctx, cr, unreachableTargetCommitError(
-				cr.Status.TargetCommitId, cr.Status.TargetBranch, cr.Spec.ToRepo.Url))
+			err := unreachableTargetCommitError(
+				cr.Status.TargetCommitId, cr.Status.TargetBranch, cr.Spec.ToRepo.Url)
+			cr.Status.SetConditions(blockedUntilSpecChange(err.Error()), commonv1.ReconcileError(err))
 			if meta.WasDeleted(cr) {
 				cr.Status.SetConditions(commonv1.Deleting())
 			}
