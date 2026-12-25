@@ -124,3 +124,38 @@ func (r *Repo) Messages() []string {
 	}
 	return msgs
 }
+
+// OnBranch is the same repository seen through another branch: Head, HasBranch, Reachable,
+// Messages, Rewrite and the other helpers then act on that branch.
+func (r *Repo) OnBranch(name string) *Repo {
+	c := *r
+	c.branch = name
+	return &c
+}
+
+// Delete removes the named branch, which must not be the checked-out one, the way a merged pull
+// request does.
+func (r *Repo) Delete(name string) {
+	r.t.Helper()
+	r.git("branch", "-D", name)
+}
+
+// Merge merges the named branch into the branch with a merge commit and returns the new head.
+func (r *Repo) Merge(from string) string {
+	r.t.Helper()
+	r.git("checkout", "-q", r.branch)
+	r.git("merge", "-q", "--no-ff", "-m", "Merge "+from, from)
+	return r.Head()
+}
+
+// SquashMerge merges the named branch into the branch as one new commit, as a squash merge does:
+// its message is made of the messages of the commits it replaces, so whatever those carried in
+// their messages survives. It returns the new head.
+func (r *Repo) SquashMerge(from string) string {
+	r.t.Helper()
+	r.git("checkout", "-q", r.branch)
+	messages := r.git("log", "--reverse", "--format=* %B", r.branch+".."+from)
+	r.git("merge", "-q", "--squash", from)
+	r.git("commit", "-q", "-m", "Squash "+from+"\n\n"+messages)
+	return r.Head()
+}

@@ -388,8 +388,33 @@ func IsInGitCommitHistory(ctx context.Context, opts ListOptions, hash string) (b
 	return found, err
 }
 
-// the first return value is false if a git-provider commit is
+// errBranchNotFound is what walkHistory returns when the remote answered that it has no such branch.
+var errBranchNotFound = errors.New("branch not found on the remote")
+
+// WalkBranchHistory walks the history of opts.Branch, calling f on every commit, and returns the
+// last commit f accepted (the zero hash when none). branchFound is the remote's own answer: false
+// when it was read and has no such branch, true when the branch was read. It is only meaningful
+// when err is nil: a read that failed (no access, a server error, an empty repository) is an
+// error, never "branch not found".
+func WalkBranchHistory(ctx context.Context, opts ListOptions, f func(commit *object.Commit) bool) (hash plumbing.Hash, branchFound bool, err error) {
+	hash, err = walkHistory(ctx, opts, f)
+	if errors.Is(err, errBranchNotFound) {
+		return plumbing.Hash{}, false, nil
+	}
+	if err != nil {
+		return plumbing.Hash{}, false, err
+	}
+	return hash, true, nil
+}
+
+// IsFuncInGitCommitHistory is WalkBranchHistory without the answer about the branch: a branch the
+// remote does not have gives the zero hash and no error.
 func IsFuncInGitCommitHistory(ctx context.Context, opts ListOptions, f func(commit *object.Commit) bool) (plumbing.Hash, error) {
+	hash, _, err := WalkBranchHistory(ctx, opts, f)
+	return hash, err
+}
+
+func walkHistory(ctx context.Context, opts ListOptions, f func(commit *object.Commit) bool) (plumbing.Hash, error) {
 
 	log := contexttools.LoggerFromCtx(ctx, logging.NewNopLogger())
 
@@ -450,7 +475,7 @@ func IsFuncInGitCommitHistory(ctx context.Context, opts ListOptions, f func(comm
 	if err != nil {
 		if strings.Contains(err.Error(), "couldn't find remote ref") {
 			log.Warn("Branch not found in remote repository", "branch", opts.Branch, "url", opts.URL)
-			return plumbing.Hash{}, nil
+			return plumbing.Hash{}, errBranchNotFound
 		}
 		return plumbing.Hash{}, fmt.Errorf("failed to clone repository: %w", normalizeEmptyReasonError(err))
 	}

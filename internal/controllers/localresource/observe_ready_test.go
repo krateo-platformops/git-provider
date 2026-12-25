@@ -97,6 +97,18 @@ func TestObserveSetsReady(t *testing.T) {
 			wantObservation: current,
 			wantReady:       commonv1.ReasonAvailable,
 		},
+		// The commit this resource wrote is no longer on the branch (#29), and the provider will
+		// write the file again: Update, so the resource exists with a drift, and Ready is
+		// Unavailable until it has.
+		"RecordedCommitGoneWithSyncEnabled": {
+			setup: func(_ *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
+				target.Commit("someone else's commit")
+				cr.Status.TargetCommitId = "0000000000000000000000000000000000000001"
+				cr.Spec.SyncEnabled = true
+			},
+			wantObservation: drifted,
+			wantReady:       commonv1.ReasonUnavailable,
+		},
 		// Create found the target already holding the content, so it recorded the branch head
 		// without making a commit, and there is no footer to find. The recorded commit is what
 		// the resource is.

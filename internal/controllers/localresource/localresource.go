@@ -219,12 +219,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		}
 	}
 
-	if cr.Status.TargetCommitId != "" {
-		meta.SetExternalName(cr, cr.Status.TargetCommitId)
+	// recordedCommit is the commit this resource last wrote, as its status records it. Whether it
+	// is still on the target branch is read from the same walk of the history as the footers.
+	recordedCommit := cr.Status.TargetCommitId
+	if recordedCommit != "" {
+		meta.SetExternalName(cr, recordedCommit)
 	}
 
-	var hasGitProviderPreviuslyCommitted bool
-	if hash, err := git.IsFuncInGitCommitHistory(ratelimitkey.WithRemote(ctx, cr.Spec.ToRepo.Url, cr.Spec.ToRepo.Credentials.SecretRef), git.ListOptions{
+	var hasGitProviderPreviuslyCommitted, recordedCommitReachable bool
+	if hash, branchFound, err := git.WalkBranchHistory(ratelimitkey.WithRemote(ctx, cr.Spec.ToRepo.Url, cr.Spec.ToRepo.Credentials.SecretRef), git.ListOptions{
 		URL:        cr.Spec.ToRepo.Url,
 		Auth:       e.cfg.ToRepoCreds.Transport,
 		Insecure:   e.cfg.Insecure,
@@ -233,6 +236,9 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		HomeDir:    e.cfg.HomeDir, // Use the configured home directory for temporary files
 	}, func(commit *object.Commit) bool {
 		e.log.Debug("Analyzing commit", "commitId", commit.Hash.String())
+		if recordedCommit != "" && commit.Hash.String() == recordedCommit {
+			recordedCommitReachable = true
+		}
 		namespace, name, specHash, err := footer.ParseLocalResourceCommitFooter(commit.Message)
 		if err != nil {
 			return false
@@ -252,6 +258,17 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}); err != nil {
 		log.Debug("Unable to check if target LocalResource spec is up-to-date", "msg", err.Error())
 		return reconciler.ExternalObservation{}, err
+	} else if recordedCommit != "" && !recordedCommitReachable && (hash.IsZero() || !hasGitProviderPreviuslyCommitted) {
+		// The read succeeded, and the commit this resource wrote is not on the branch: the target
+		// repository was recreated, the branch was rewritten, or the branch is gone (#29). Without
+		// this check the recorded commit kept the resource Available, and nothing wrote the file
+		// again. A commit that matches the current spec and names this resource is not this case:
+		// the file is on the branch, and a later branch adopts that commit.
+		//
+		// A failed read never gets here: the git client returns its error above, and an empty
+		// target repository is such an error. branchFound is the remote's own answer that it has
+		// no such branch, which observeLostCommit treats differently from a branch that was read.
+		return e.observeLostCommit(cr, recordedCommit, branchFound)
 	} else if hash.IsZero() && hasGitProviderPreviuslyCommitted {
 		log.Debug("Target LocalResource spec is not up-to-date", "commitId", cr.Status.TargetCommitId, "branch", cr.Status.TargetBranch)
 		// An earlier commit of this LocalResource is on the branch, so the target holds an older
@@ -289,6 +306,68 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		ResourceExists:   true,
 		ResourceUpToDate: true,
 	}, nil
+}
+
+// observeLostCommit answers for a resource whose recorded commit is no longer on the target branch.
+// branchFound is the remote's answer: false when it says the branch does not exist.
+//
+// When the provider will write the file again, that is Update (ResourceExists with
+// ResourceUpToDate false), which commits once and records the new commit, so the next Observe finds
+// it and the resource converges. Ready is Unavailable meanwhile: the controller clears that itself.
+// That is the answer whether the branch is gone or was rewritten.
+//
+// Update does nothing while spec.syncEnabled is false, or while the management policy does not
+// allow Update. Then:
+//   - The branch does not exist: Available, up to date, nothing written. This is what a published
+//     file looks like after its pull request is merged and the branch deleted, so it is not a
+//     problem and must not read as one. The message says so.
+//   - The branch exists and lacks the commit: the target was rewritten or recreated, and whether
+//     to write the file again is a decision for a person: Ready is False with
+//     BlockedUntilSpecChange and the error is ReadyAssessed, as for a Repo with enableUpdate false
+//     (#38).
+//
+// Create is not used here: it ignores syncEnabled.
+func (e *external) observeLostCommit(cr *localResourcev1alpha1.LocalResource, recordedCommit string, branchFound bool) (reconciler.ExternalObservation, error) {
+	why, remedy := whyNotRewritten(cr)
+	if why == "" {
+		cr.Status.SetConditions(commonv1.Unavailable().WithMessage(fmt.Sprintf(
+			"commit %s is no longer reachable from branch %s of %s; the file is written again",
+			recordedCommit, cr.Spec.ToRepo.Branch, cr.Spec.ToRepo.Url)))
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: false,
+		}, nil
+	}
+	if !branchFound {
+		cr.Status.SetConditions(commonv1.Available().WithMessage(fmt.Sprintf(
+			"branch %s no longer exists on %s. This is normal after a merged pull request deleted it. "+
+				"The file was committed in %s, and nothing is written again because %s.",
+			cr.Spec.ToRepo.Branch, cr.Spec.ToRepo.Url, recordedCommit, why)))
+		return reconciler.ExternalObservation{
+			ResourceExists:   true,
+			ResourceUpToDate: true,
+		}, nil
+	}
+	err := lostTargetCommitError(recordedCommit, cr.Spec.ToRepo.Branch, cr.Spec.ToRepo.Url, why, remedy)
+	cr.Status.SetConditions(blockedUntilSpecChange(err.Error()), commonv1.ReconcileError(err))
+	// The runtime leaves a ReadyAssessed Ready alone on a resource being deleted, so Deleting,
+	// which holds whatever the target answers, is set here for that case.
+	if meta.WasDeleted(cr) {
+		cr.Status.SetConditions(commonv1.Deleting())
+	}
+	return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(err)
+}
+
+// whyNotRewritten says why Update will not write the file again, and what allows it, or "" when it
+// will.
+func whyNotRewritten(cr *localResourcev1alpha1.LocalResource) (why, remedy string) {
+	if !cr.Spec.SyncEnabled {
+		return "spec.syncEnabled is false", "set spec.syncEnabled to true"
+	}
+	if !meta.IsActionAllowed(cr, meta.ActionUpdate) {
+		return "the management policy does not allow Update", "allow Update in the management policy"
+	}
+	return "", ""
 }
 
 func (e *external) Create(ctx context.Context, mg resource.Managed) error {
