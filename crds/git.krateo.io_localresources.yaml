@@ -83,17 +83,29 @@ spec:
                       to copy from'
                     properties:
                       apiVersion:
-                        description: 'ApiVersion: API version of the resource to reference'
+                        description: 'ApiVersion: API version of the resource to reference,
+                          such as `v1` or `apps/v1`'
+                        maxLength: 317
+                        pattern: ^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$
                         type: string
                       name:
                         description: 'Name: Name of the resource to reference'
+                        maxLength: 253
+                        minLength: 1
+                        pattern: ^[A-Za-z0-9][-A-Za-z0-9._:]*$
                         type: string
                       namespace:
                         description: 'Namespace: Namespace of the resource to reference.
-                          If not set, the resource is expected to be cluster-scoped.'
+                          It must be the namespace of the LocalResource: a resource
+                          that is not namespaced is not copied.'
+                        maxLength: 63
+                        pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                         type: string
                       resource:
-                        description: 'Resource: Kind of the resource to reference'
+                        description: 'Resource: Lowercase plural name of the resource
+                          to reference, such as `configmaps`. Secrets are not copied.'
+                        maxLength: 63
+                        pattern: ^[a-z]([-a-z0-9]*[a-z0-9])?$
                         type: string
                     required:
                     - apiVersion
@@ -268,8 +280,17 @@ spec:
             - toRepo
             type: object
             x-kubernetes-validations:
-            - message: toRepo is immutable once set
-              rule: '!has(oldSelf.toRepo) || self.toRepo == oldSelf.toRepo'
+            - message: toRepo.url is immutable
+              rule: self.toRepo.url == oldSelf.toRepo.url
+            - message: toRepo.branch is immutable
+              rule: self.toRepo.branch == oldSelf.toRepo.branch
+            - message: toRepo.path is immutable
+              rule: has(self.toRepo.path) == has(oldSelf.toRepo.path) && (!has(self.toRepo.path)
+                || self.toRepo.path == oldSelf.toRepo.path)
+            - message: toRepo.cloneFromBranch is immutable
+              rule: '(has(self.toRepo.cloneFromBranch) ? self.toRepo.cloneFromBranch
+                : "") == (has(oldSelf.toRepo.cloneFromBranch) ? oldSelf.toRepo.cloneFromBranch
+                : "")'
             - message: placeholdersToOverride is immutable when syncEnabled is false
               rule: self.syncEnabled || self.override || !has(oldSelf.placeholdersToOverride)
                 || self.placeholdersToOverride == oldSelf.placeholdersToOverride

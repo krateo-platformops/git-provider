@@ -77,6 +77,11 @@ tolerations: []
 
 affinity: {}
 
+credentials:
+  # Refuse a Secret that has no git.krateo.io/server-host annotation. Turn it on when every
+  # Secret used by a Repo or a LocalResource has the annotation.
+  requireServerHost: false
+
 env:
   GIT_PROVIDER_DEBUG: "false"
   GIT_PROVIDER_POLL_INTERVAL: "3m"

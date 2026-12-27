@@ -8,3 +8,6 @@ data:
   {{- range $key, $value := .Values.env }}
   {{ $key }}: {{ $value | quote }}
   {{- end }}
+  {{- if not (hasKey (.Values.env | default dict) "GIT_PROVIDER_REQUIRE_SERVER_HOST") }}
+  GIT_PROVIDER_REQUIRE_SERVER_HOST: {{ (.Values.credentials).requireServerHost | default false | quote }}
+  {{- end }}

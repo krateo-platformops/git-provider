@@ -21,6 +21,7 @@ import (
 	"github.com/krateo-platformops/provider-runtime/pkg/controller"
 	"github.com/krateoplatformops/git-provider/internal/controllers"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/option"
+	"github.com/krateoplatformops/git-provider/internal/tools/serverbind"
 
 	"github.com/stoewer/go-strcase"
 )
@@ -40,6 +41,7 @@ func main() {
 	maxErrorRetryInterval := flag.Duration("max-error-retry-interval", env.Duration(fmt.Sprintf("%s_MAX_ERROR_RETRY_INTERVAL", envVarPrefix), 1*time.Minute), "The maximum interval between retries when an error occurs. This should be less than the half of the poll interval.")
 	minErrorRetryInterval := flag.Duration("min-error-retry-interval", env.Duration(fmt.Sprintf("%s_MIN_ERROR_RETRY_INTERVAL", envVarPrefix), 1*time.Second), "The minimum interval between retries when an error occurs. This should be less than max-error-retry-interval.")
 	timeout := flag.Duration("timeout", env.Duration(fmt.Sprintf("%s_TIMEOUT", envVarPrefix), 4*time.Minute), "The timeout for each reconcile.")
+	requireServerHost := flag.Bool("require-server-host", env.Bool(fmt.Sprintf("%s_REQUIRE_SERVER_HOST", envVarPrefix), false), "Refuse a Secret that does not name, in the annotation "+serverbind.AnnotationServerHost+", the servers it may be sent to.")
 	rateLimitGovernor := flag.Bool("rate-limit-governor", env.Bool(fmt.Sprintf("%s_RATE_LIMIT_GOVERNOR", envVarPrefix), false), "Slow reconciles down per remote and credential when a git server signals a rate limit.")
 
 	gitCommitAuthorName := flag.String("git-commit-author-name", env.String(fmt.Sprintf("%s_GIT_COMMIT_AUTHOR_NAME", envVarPrefix), "krateo-git-provider"), "The name to use for git commits.")
@@ -65,6 +67,8 @@ func main() {
 	logrlog := logr.FromSlogHandler(slog.New(lh).Handler())
 	log := logging.NewLogrLogger(logrlog)
 
+	serverbind.RequireNamed = *requireServerHost
+
 	log.WithValues("sync-period", syncPeriod.String()).
 		WithValues("poll-interval", pollInterval.String()).
 		WithValues("max-reconcile-rate", *maxReconcileRate).
@@ -75,6 +79,7 @@ func main() {
 		WithValues("git-commit-author-email", *gitCommitAuthorEmail).
 		WithValues("timeout", timeout.String()).
 		WithValues("rate-limit-governor", *rateLimitGovernor).
+		WithValues("require-server-host", *requireServerHost).
 		Info("Starting Git Provider")
 
 	cfg, err := ctrl.GetConfig()

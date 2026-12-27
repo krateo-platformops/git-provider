@@ -80,7 +80,7 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 *   **`true` (Destructive):** The provider will override the existing files in the destination repository with the files from the source repository. 
 
 > [!WARNING]  
-> Avoid using `override: true` if both `fromRepo.path` and `toRepo.path` are `/` (the root). This will override and potentially delete service folders like `.git`, `.github`, `.gitignore`, etc., in the destination repository!
+> Avoid using `override: true` if both `fromRepo.path` and `toRepo.path` are `/` (the root). This will override service files and folders like `.github`, `.gitignore`, etc., in the destination repository! (`.git` is kept by git for itself: it is never copied, and a file or folder with that name is an error.)
 
 ### Behavior Matrix
 
@@ -92,6 +92,8 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 | `true` | `true` | **Continuous Sync Replace:** Re-syncs whenever the source repo gets new commits. **Deletes all other files** in the destination `path` on every sync. |
 
 ## Advanced Configuration
+
+`secretRef`, `usernameRef` and `configMapKeyRef` are read only from the namespace of the `Repo`, and a Secret may name the server it may be sent to. See [credentials.md](credentials.md).
 
 The `Repo` CR provides several advanced flags to handle complex Git environments.
 

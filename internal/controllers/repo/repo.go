@@ -24,8 +24,11 @@ import (
 	"github.com/krateoplatformops/git-provider/internal/clients/git"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/option"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/ratelimitkey"
+	"github.com/krateoplatformops/git-provider/internal/controllers/common/refused"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/templating"
 	"github.com/krateoplatformops/git-provider/internal/tools/copier"
+	"github.com/krateoplatformops/git-provider/internal/tools/ownns"
+	"github.com/krateoplatformops/git-provider/internal/tools/serverbind"
 	"github.com/krateoplatformops/git-provider/internal/tools/template"
 	plumbingevent "github.com/krateo-platformops/plumbing/kubeutil/event"
 	"github.com/krateo-platformops/plumbing/kubeutil/eventrecorder"
@@ -89,8 +92,18 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		return nil, errNotRepo
 	}
 
-	cfg, err := loadExternalClientOpts(ctx, c.kube, cr)
+	// A deletion needs no credential, and must not wait for one.
+	if meta.WasDeleted(cr) {
+		return refused.Release(), nil
+	}
+
+	var binding serverbind.Binding
+	cfg, err := loadExternalClientOpts(ctx, c.kube, cr, &binding)
 	if err != nil {
+		if isRefusal(err) {
+			// Nothing was connected to: the resource shows the refusal.
+			return &refused.Client{Err: err, Binding: &binding}, nil
+		}
 		return nil, err
 	}
 
@@ -107,10 +120,11 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	}
 
 	return &external{
-		kube: c.kube,
-		log:  log,
-		cfg:  cfg,
-		rec:  *rec,
+		kube:    c.kube,
+		log:     log,
+		cfg:     cfg,
+		rec:     *rec,
+		binding: binding,
 	}, nil
 }
 
@@ -121,6 +135,8 @@ type external struct {
 	log  logging.Logger
 	cfg  *externalClientOpts
 	rec  plumbingevent.APIRecorder
+	// binding says whether the Secrets in use name their server; Observe reports it.
+	binding serverbind.Binding
 }
 
 var _ reconciler.RateLimitKeysProvider = (*external)(nil)
@@ -180,6 +196,21 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 				ResourceUpToDate: true,
 			}, nil
 		}
+	}
+
+	// Say whether the Secrets in use name their server. Ready and Synced are not touched.
+	e.binding.Report(cr)
+
+	// A ConfigMap of another namespace is not read: it is refused here, before anything is, and
+	// again where it would be read.
+	if err := ownns.CheckConfigMap(cr.Spec.ConfigMapKeyRef, cr.GetNamespace()); err != nil {
+		// A deletion never waits on a refusal.
+		if meta.WasDeleted(cr) {
+			cr.Status.SetConditions(commonv1.Deleting())
+			return reconciler.ExternalObservation{ResourceExists: false, ResourceUpToDate: true}, nil
+		}
+		cr.Status.SetConditions(refused.Blocked(err.Error()), commonv1.ReconcileError(err))
+		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(err)
 	}
 
 	if cr.Status.TargetCommitId != "" {
@@ -350,10 +381,10 @@ func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
 	return nil // noop
 }
 
-func (e *external) loadValuesFromConfigMap(ctx context.Context, ref *commonv1.ConfigMapKeySelector) (map[string]interface{}, error) {
+func (e *external) loadValuesFromConfigMap(ctx context.Context, own string, ref *commonv1.ConfigMapKeySelector) (map[string]interface{}, error) {
 	var res map[string]interface{}
 
-	js, err := resource.GetConfigMapValue(ctx, e.kube, ref)
+	js, err := ownns.ConfigMapValue(ctx, e.kube, own, ref)
 	if err != nil {
 		e.log.Warn(err.Error(), "name", ref.Name, "key", ref.Key, "namespace", ref.Namespace)
 		return nil, err
@@ -444,7 +475,7 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 	}
 	var values map[string]interface{}
 	if spec.ConfigMapKeyRef != nil {
-		values, err = e.loadValuesFromConfigMap(ctx, spec.ConfigMapKeyRef)
+		values, err = e.loadValuesFromConfigMap(ctx, cr.GetNamespace(), spec.ConfigMapKeyRef)
 		if err != nil {
 			e.log.Warn("Unable to load configmap with template data", "msg", err.Error())
 			e.rec.Event(cr, plumbingevent.Warning("CannotLoadConfigMap", "Reconciling", fmt.Errorf("Unable to load configmap with template data: %s", err.Error())))
@@ -472,6 +503,7 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 	opts := []copier.Option{
 		copier.WithOriginCopyPath(fromPath),
 		copier.WithTargetCopyPath(toPath),
+		copier.WithSourceClone(),
 		copier.WithIgnorePath(spec.FromRepo.KrateoIgnorePath),
 	}
 
@@ -488,8 +520,8 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 	if override {
 		e.log.Debug("Override is true, overriding all files in target repo")
 		if fromPath == "/" && toPath == "/" {
-			e.rec.Event(cr, plumbingevent.Warning("OverrideWarning", "Reconciling", fmt.Errorf("Override is set to true, but originPath and targetPath are both set to '/', this will override also service folders like .git, .github, .gitignore, etc. Consider using a different path for originPath or targetPath. This can broke the target repository causing the impossibility to push changes.")))
-			e.log.Info("Override is set to true, but originPath and targetPath are both set to '/', this will override also service folders like .git, .github, .gitignore, etc. Consider using a different path for originPath or targetPath. This can broke the target repository causing the impossibility to push changes.")
+			e.rec.Event(cr, plumbingevent.Warning("OverrideWarning", "Reconciling", fmt.Errorf("Override is set to true, but originPath and targetPath are both set to '/', this will override also service files and folders like .github, .gitignore, etc. Consider using a different path for originPath or targetPath.")))
+			e.log.Info("Override is set to true, but originPath and targetPath are both set to '/', this will override also service files and folders like .github, .gitignore, etc. Consider using a different path for originPath or targetPath.")
 		}
 	}
 	if err := co.Copy(override); err != nil {

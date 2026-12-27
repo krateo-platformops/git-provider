@@ -28,6 +28,7 @@ type options struct {
 	ignorePath      string
 	originCopyPath  string
 	targetCopyPath  string
+	sourceClone     bool
 }
 
 func defaultOptions() options {
@@ -221,6 +222,13 @@ func (co *Copier) Copy(override bool) (err error) {
 		dst = "/"
 	}
 
+	if err := checkPath(co.fromFS, src); err != nil {
+		return startError("fromRepo.path", src, err)
+	}
+	if err := checkPath(co.toFS, dst); err != nil {
+		return startError("toRepo.path", dst, err)
+	}
+
 	if !override {
 		err = co.setTargetIgnore()
 		if err != nil {
@@ -282,6 +290,10 @@ func (co *Copier) copyDir(src, dst string) (err error) {
 		}
 	}
 
+	// Checked right before the write.
+	if err := checkPath(toFS, dst); err != nil {
+		return fmt.Errorf("cannot write the folder for %q: %w", src, err)
+	}
 	err = toFS.MkdirAll(dst, si.Mode())
 	if err != nil {
 		return
@@ -295,6 +307,19 @@ func (co *Copier) copyDir(src, dst string) (err error) {
 	for _, entry := range entries {
 		srcPath := filepath.Join(src, entry.Name())
 		dstPath := filepath.Join(dst, entry.Name())
+
+		if strings.EqualFold(entry.Name(), gitDir) {
+			if co.sourceClone && filepath.Join("/", srcPath) == "/"+gitDir {
+				continue
+			}
+			return fmt.Errorf("%q: %w", srcPath, ErrGitDir)
+		}
+		// Reported with override false as well, not skipped.
+		if co.targetIgnore != nil {
+			if err := checkPath(toFS, dstPath); errors.Is(err, ErrGitDir) {
+				return fmt.Errorf("cannot write the entry for %q: %w", srcPath, err)
+			}
+		}
 
 		if entry.IsDir() {
 			err = co.copyDir(srcPath, dstPath)
@@ -354,6 +379,10 @@ func (co *Copier) copyFile(src, dst string, doNotRender bool) (err error) {
 		return fmt.Errorf("failed to open source file: %w", err)
 	}
 	defer in.Close()
+
+	if err := checkPath(toFS, dst); err != nil {
+		return fmt.Errorf("cannot write the file for %q: %w", src, err)
+	}
 
 	out, err := toFS.Create(dst)
 	if err != nil {

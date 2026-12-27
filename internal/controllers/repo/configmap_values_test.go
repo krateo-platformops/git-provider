@@ -43,7 +43,7 @@ func ref(key string) *commonv1.ConfigMapKeySelector {
 func TestLoadValuesFromConfigMapErrorsOnMissingKey(t *testing.T) {
 	e := newExternalWithConfigMap(t, map[string]string{"values": `{"name":"sock-shop"}`})
 
-	values, err := e.loadValuesFromConfigMap(context.Background(), ref("valeus")) // typo
+	values, err := e.loadValuesFromConfigMap(context.Background(), "test-system", ref("valeus")) // typo
 
 	require.Error(t, err, "a missing key must be an error, not an empty value set")
 	require.Nil(t, values)
@@ -54,7 +54,7 @@ func TestLoadValuesFromConfigMapErrorsOnMissingKey(t *testing.T) {
 func TestLoadValuesFromConfigMapErrorsOnNonJSON(t *testing.T) {
 	e := newExternalWithConfigMap(t, map[string]string{"values": "name: sock-shop\n"})
 
-	values, err := e.loadValuesFromConfigMap(context.Background(), ref("values"))
+	values, err := e.loadValuesFromConfigMap(context.Background(), "test-system", ref("values"))
 
 	require.Error(t, err)
 	require.Nil(t, values)
@@ -63,7 +63,7 @@ func TestLoadValuesFromConfigMapErrorsOnNonJSON(t *testing.T) {
 func TestLoadValuesFromConfigMapReturnsValues(t *testing.T) {
 	e := newExternalWithConfigMap(t, map[string]string{"values": `{"name":"sock-shop","replicas":2}`})
 
-	values, err := e.loadValuesFromConfigMap(context.Background(), ref("values"))
+	values, err := e.loadValuesFromConfigMap(context.Background(), "test-system", ref("values"))
 
 	require.NoError(t, err)
 	require.Equal(t, "sock-shop", values["name"])
@@ -77,7 +77,7 @@ func TestLoadValuesFromConfigMapReturnsValues(t *testing.T) {
 func TestLoadFailureYieldsNilValuesWhichWouldSkipTemplating(t *testing.T) {
 	e := newExternalWithConfigMap(t, map[string]string{"values": `{"name":"sock-shop"}`})
 
-	values, err := e.loadValuesFromConfigMap(context.Background(), ref("nope"))
+	values, err := e.loadValuesFromConfigMap(context.Background(), "test-system", ref("nope"))
 
 	require.Error(t, err)
 	require.Nil(t, values, "nil values is exactly what makes `if values != nil` skip the engine")

@@ -7,7 +7,7 @@ The `LocalResource` Custom Resource (CR) allows you to export content to a Git r
 Unlike the `Repo` CR, which handles Git-to-Git cloning and templating, `LocalResource` focuses on the **K8s-to-Git** (or String-to-Git) workflow. It takes a defined source, optionally applies placeholder substitutions, and commits the result to a specified branch in a target Git repository.
 
 **Why use it?**
-*   **GitOps Backup/Export:** Automatically backup specific Kubernetes resources (like a `ConfigMap` or a dynamically generated `Secret`) directly into a Git repository. 
+*   **GitOps Backup/Export:** Automatically back up specific Kubernetes resources (like a `ConfigMap`) directly into a Git repository. Secrets are not copied.
 *   **Dynamic Documentation/Files:** Generate a `README.md`, an environment-specific configuration file, or any arbitrary file on the fly using the `fromString` capability and push it to a repository, injecting real-time cluster data via placeholders.
 
 ## Sources (`FromResource`)
@@ -29,7 +29,7 @@ fromResource:
 ```
 
 ### 2. `FromRef`
-References an existing resource within the same cluster to copy from.
+References an existing resource within the same cluster to copy from. A Secret is not copied into a repository. Everything else is copied as it is, so don't reference an object that holds a password.
 
 ```yaml
 fromResource:
@@ -37,8 +37,12 @@ fromResource:
     apiVersion: v1
     resource: configmaps
     name: my-existing-config
-    namespace: default # Optional, omit for cluster-scoped resources
+    namespace: default # Always the namespace of this LocalResource
 ```
+
+`fromRef` takes plain names: `apiVersion` is a version (`v1`) or a group and a version (`apps/v1`), `resource` is the lowercase plural name of the resource (`configmaps`, not `ConfigMap`), `name` is made of letters, digits, `-`, `.`, `_` and `:`, and `namespace` is a namespace name. The namespace is required and must be the one of the LocalResource: a resource that is not namespaced (a ClusterRole, a Namespace) is not copied.
+
+A reference that is not accepted is not read, and nothing is committed. `Ready` is `False` with reason `BlockedUntilSpecChange`, `Synced` is `False`, and the message says what to change; it is the same whether or not the object exists. `fromRef` cannot be edited once set, so a LocalResource whose reference is refused is replaced by a new one: delete it and create it again with `fromYaml`, `fromString`, or a reference to another resource. What the refused LocalResource committed earlier stays in the repository.
 
 ### 3. `FromString`
 Contains a string representation of a K8s manifest or any other text content. Unlike `fromYaml`, this is not strictly validated as a K8s object, preserving the exact string content and ordering. 
@@ -211,6 +215,8 @@ A read of the target that fails (no access, a server error, a rate limit, an emp
 
 ## Advanced Configuration
 
+`secretRef` and `usernameRef` are read only from the namespace of the `LocalResource`, and a Secret may name the server it may be sent to. See [credentials.md](credentials.md).
+
 The `LocalResource` CR provides several advanced flags to handle complex Git environments.
 
 ### Authentication Methods
@@ -218,6 +224,8 @@ The `authMethod` field dictates how the provider authenticates with the destinat
 *   **`basic` (Default):** Basic authentication. Requires both `secretRef` (for the token/password) and `usernameRef`.
 *   **`bearer`:** Token-based authentication. Requires only `secretRef`. `usernameRef` is ignored.
 *   **`cookiefile`:** Authentication via a Git cookie file. Requires `secretRef` (containing the file contents). `usernameRef` is ignored.
+
+`toRepo.credentials` can be edited at any time, for example to name another Secret or to change the `authMethod`. The next reconcile uses the new values, and changing them makes no commit by itself. The other fields of `toRepo` (`url`, `branch`, `path` and `cloneFromBranch`) cannot be added, changed or removed once the resource is created.
 
 ### Branch Creation & Orphan Branches
 When pushing to the destination repository (`toRepo`), if the target `branch` does not exist, the provider will create it. The behavior is controlled by the `cloneFromBranch` field:

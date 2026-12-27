@@ -243,6 +243,7 @@ func TestMixedRepoIsDeferredByEitherRemote(t *testing.T) {
 			fromSrv, toSrv := gittest.Serve(t, f.origin), gittest.Serve(t, f.target)
 
 			cr := f.syncedRepo()
+			cr.Namespace = "team-a" // where the Secrets are
 			cr.Spec.FromRepo.Url, cr.Spec.FromRepo.SecretRef = fromSrv.URL, secretRef("read-token")
 			cr.Spec.ToRepo.Url, cr.Spec.ToRepo.SecretRef = toSrv.URL, secretRef("write-token")
 			if !tc.synced {
@@ -333,6 +334,7 @@ func TestSignalsAreReportedPerRemote(t *testing.T) {
 			f := newObserveFixture(t)
 			fromSrv, toSrv := gittest.Serve(t, f.origin), gittest.Serve(t, f.target)
 			cr := f.syncedRepo()
+			cr.Namespace = "team-a" // where the Secrets are
 			cr.Spec.FromRepo.Url, cr.Spec.FromRepo.SecretRef = fromSrv.URL, secretRef("read-token")
 			cr.Spec.ToRepo.Url, cr.Spec.ToRepo.SecretRef = toSrv.URL, secretRef("write-token")
 
@@ -378,6 +380,7 @@ func TestSyncReportsSignalsPerRemote(t *testing.T) {
 			f.origin.Commit("a file the target does not have yet, so the sync has something to push")
 			fromSrv, toSrv := gittest.Serve(t, f.origin), gittest.Serve(t, f.target)
 			cr := f.syncedRepo()
+			cr.Namespace = "team-a" // where the Secrets are
 			cr.Spec.FromRepo.Url, cr.Spec.FromRepo.SecretRef = fromSrv.URL, secretRef("read-token")
 			cr.Spec.ToRepo.Url, cr.Spec.ToRepo.SecretRef = toSrv.URL, secretRef("write-token")
 

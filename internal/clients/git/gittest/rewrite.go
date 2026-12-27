@@ -159,3 +159,13 @@ func (r *Repo) SquashMerge(from string) string {
 	r.git("commit", "-q", "-m", "Squash "+from+"\n\n"+messages)
 	return r.Head()
 }
+
+// Contains reports whether any file on the branch contains text.
+func (r *Repo) Contains(text string) bool {
+	r.t.Helper()
+	if !r.HasBranch() {
+		return false
+	}
+	cmd := exec.Command("git", "-C", r.URL, "grep", "-q", "-F", "-e", text, "refs/heads/"+r.branch)
+	return cmd.Run() == nil
+}

@@ -32,3 +32,5 @@ privilege boundary. `fromRef` is confined to the referencing resource's own name
 this reason (#10). A same-namespace read is still performed with the provider's identity rather than
 the author's; authorizing it against the author (`SubjectAccessReview`) remains open work, and a
 report that sharpens that case is welcome.
+
+`fromRef` reads only plain references in the LocalResource's own namespace, and does not copy Secrets.
