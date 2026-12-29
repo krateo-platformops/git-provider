@@ -12,9 +12,7 @@ import (
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/resource"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/dynamic"
 	record "k8s.io/client-go/tools/events"
@@ -38,9 +36,13 @@ import (
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/footer"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/option"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/ratelimitkey"
+	"github.com/krateoplatformops/git-provider/internal/controllers/common/refused"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/templating"
 	"github.com/krateoplatformops/git-provider/internal/tools/copier"
+	"github.com/krateoplatformops/git-provider/internal/tools/fromref"
 	"github.com/krateoplatformops/git-provider/internal/tools/localfs"
+	"github.com/krateoplatformops/git-provider/internal/tools/ownns"
+	"github.com/krateoplatformops/git-provider/internal/tools/serverbind"
 	"github.com/krateoplatformops/git-provider/internal/tools/template"
 
 	corev1 "k8s.io/api/core/v1"
@@ -107,14 +109,34 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 		return nil, errors.New(errNotLocalResource)
 	}
 
-	token, err := resource.GetSecret(ctx, c.kube, cr.Spec.ToRepo.Credentials.SecretRef)
-	if err != nil {
-		return nil, fmt.Errorf("retrieving .toRepo token: %w", err)
+	// A deletion needs no credential, and must not wait for one.
+	if meta.WasDeleted(cr) {
+		return refused.Release(), nil
 	}
+
+	// Every Secret named by the resource is read from its own namespace, and only if it may be sent to
+	// the server of toRepo.url. A refused resource connects to nothing: it shows the refusal.
+	var binding serverbind.Binding
+	// Every reference that is read is checked before the first one is.
+	toCheck := []*commonv1.SecretKeySelector{cr.Spec.ToRepo.Credentials.SecretRef}
+	if credentialhelper.UsesUsername(cr.Spec.ToRepo.Credentials.AuthMethod) {
+		toCheck = append(toCheck, cr.Spec.ToRepo.Credentials.UsernameRef)
+	}
+	for _, ref := range toCheck {
+		if err := ownns.CheckSecret(ref, cr.GetNamespace()); err != nil {
+			return &refused.Client{Err: err}, nil
+		}
+	}
+	tokenSecret, err := ownns.Secret(ctx, c.kube, cr.GetNamespace(), cr.Spec.ToRepo.Credentials.SecretRef)
+	if err != nil {
+		return refusedOr(err, fmt.Errorf("retrieving .toRepo token: %w", err))
+	}
+	// A refusal is kept in binding: the other Secret is still looked at, for the condition only.
+	_ = binding.Add(tokenSecret.Name, cr.Spec.ToRepo.Url, cr.Spec.Insecure, tokenSecret.Annotations)
 
 	credOpts := credentialhelper.CredentialHelperOpts{
 		AuthMethod: cr.Spec.ToRepo.Credentials.AuthMethod,
-		Token:      token,
+		Token:      tokenSecret.Value,
 	}
 
 	// Only basic auth consumes a username: GetCredentials drops it for bearer and cookiefile, and
@@ -125,12 +147,20 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	if credentialhelper.UsesUsername(credOpts.AuthMethod) {
 		credOpts.Username = credentialhelper.DefaultUsername
 		if cr.Spec.ToRepo.Credentials.UsernameRef != nil {
-			username, err := resource.GetSecret(ctx, c.kube, cr.Spec.ToRepo.Credentials.UsernameRef)
+			usernameSecret, err := ownns.Secret(ctx, c.kube, cr.GetNamespace(), cr.Spec.ToRepo.Credentials.UsernameRef)
 			if err != nil {
-				return nil, fmt.Errorf("retrieving .toRepo username: %w", err)
+				if refusal := binding.Err(); refusal != nil {
+					binding.Unread()
+					return &refused.Client{Err: refusal, Binding: &binding}, nil
+				}
+				return refusedOr(err, fmt.Errorf("retrieving .toRepo username: %w", err))
 			}
-			credOpts.Username = username
+			_ = binding.Add(usernameSecret.Name, cr.Spec.ToRepo.Url, cr.Spec.Insecure, usernameSecret.Annotations)
+			credOpts.Username = usernameSecret.Value
 		}
+	}
+	if err := binding.Err(); err != nil {
+		return &refused.Client{Err: err, Binding: &binding}, nil
 	}
 
 	creds, err := credentialhelper.GetCredentials(credOpts)
@@ -146,23 +176,39 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 
 	log := c.log.WithValues("name", cr.Name, "namespace", cr.Namespace)
 
-	return &external{
+	ext := &external{
 		kube:    c.kube,
 		log:     log,
 		cfg:     cfg,
-		dynamic: c.dynamic,
 		rec:     c.recorder,
-	}, nil
+		binding: binding,
+	}
+	if c.dynamic != nil {
+		ext.refs = &fromref.Reader{Dynamic: c.dynamic}
+	}
+	return ext, nil
+}
+
+// refusedOr turns a refusal into the external client that reports it, and any other error into a
+// failed connect.
+func refusedOr(err, failed error) (reconciler.ExternalClient, error) {
+	var own *ownns.Refusal
+	if errors.As(err, &own) {
+		return &refused.Client{Err: err}, nil
+	}
+	return nil, failed
 }
 
 // An ExternalClient observes, then either creates, updates, or deletes an
 // external resource to ensure it reflects the managed resource's desired state.
 type external struct {
-	kube    client.Client
-	log     logging.Logger
-	cfg     *gitClientOpts
-	dynamic dynamic.Interface
-	rec     record.EventRecorder
+	kube client.Client
+	log  logging.Logger
+	cfg  *gitClientOpts
+	refs fromref.Getter
+	rec  record.EventRecorder
+	// binding says whether the Secrets in use name their server; Observe reports it.
+	binding serverbind.Binding
 }
 
 var _ reconciler.RateLimitKeyer = (*external)(nil)
@@ -219,6 +265,18 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		}
 	}
 
+	// Say whether the Secrets in use name their server. Ready and Synced are not touched.
+	e.binding.Report(cr)
+
+	// A fromRef that is refused is not read, and so is not compared with the target either.
+	if err := e.checkFromRef(ctx, cr); err != nil {
+		cr.Status.SetConditions(blockedUntilSpecChange(err.Error()), commonv1.ReconcileError(err))
+		if meta.WasDeleted(cr) {
+			cr.Status.SetConditions(commonv1.Deleting())
+		}
+		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(err)
+	}
+
 	// recordedCommit is the commit this resource last wrote, as its status records it. Whether it
 	// is still on the target branch is read from the same walk of the history as the footers.
 	recordedCommit := cr.Status.TargetCommitId
@@ -248,7 +306,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 			hasGitProviderPreviuslyCommitted = true
 			e.log.Debug("Found previous commit from git-provider for this LocalResource", "commitId", commit.Hash.String())
 		}
-		currentSpecHash, err := footer.CalculateLocalResourceSpecHash(ctx, cr, e.dynamic)
+		currentSpecHash, err := footer.CalculateLocalResourceSpecHash(ctx, cr, e.refs)
 		if err != nil {
 			return false
 		}
@@ -306,6 +364,19 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		ResourceExists:   true,
 		ResourceUpToDate: true,
 	}, nil
+}
+
+// checkFromRef validates the fromRef, if there is one, before anything is read. The error is a
+// *fromref.Refusal when the reference is refused.
+func (e *external) checkFromRef(ctx context.Context, cr *localResourcev1alpha1.LocalResource) error {
+	ref := cr.Spec.FromResource.FromRef
+	if ref == nil {
+		return nil
+	}
+	if e.refs == nil {
+		return fromref.Validate(ref, cr.GetNamespace())
+	}
+	return e.refs.Check(ctx, ref, cr.GetNamespace())
 }
 
 // observeLostCommit answers for a resource whose recorded commit is no longer on the target branch.
@@ -476,26 +547,13 @@ func (e *external) syncWithRetry(ctx context.Context, cr *localResourcev1alpha1.
 	return err
 }
 
-// validateFromRefNamespace rejects a fromRef that names a namespace other than the referencing
-// LocalResource's own (#10). Pure so the rule is testable without a git server — SyncLocalResources
-// clones a repository before it reaches this point.
-//
-// An empty namespace is permitted: that is the cluster-scoped read path, not the author-directed
-// namespace escalation this closes.
-func validateFromRefNamespace(refNamespace, crNamespace string) error {
-	if refNamespace == "" || refNamespace == crNamespace {
-		return nil
-	}
-	return fmt.Errorf(
-		"fromResource.fromRef.namespace %q is not permitted: a LocalResource may only reference "+
-			"resources in its own namespace (%q). This reference is resolved with the provider's "+
-			"identity, so permitting another namespace would let it read and publish objects its "+
-			"author may not be entitled to",
-		refNamespace, crNamespace)
-}
-
 func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1alpha1.LocalResource, commitMessage string) error {
 	spec := cr.Spec.DeepCopy()
+
+	// A reference that is refused sends no request, to the cluster or to the repository.
+	if err := e.checkFromRef(ctx, cr); err != nil {
+		return err
+	}
 
 	toCtx := ratelimitkey.WithRemote(ctx, spec.ToRepo.Url, spec.ToRepo.Credentials.SecretRef)
 
@@ -546,46 +604,10 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		}
 		log.Debug("fromResource.FromYaml written to local filesystem", "fileName", filename)
 	} else if spec.FromResource.FromRef != nil {
-		gv, err := schema.ParseGroupVersion(spec.FromResource.FromRef.ApiVersion)
-		if err != nil {
-			return fmt.Errorf("parsing group version from fromResource.FromRef: %w", err)
+		if e.refs == nil {
+			return errors.New("getting resource from fromResource.FromRef: no cluster reader")
 		}
-
-		// fromRef is confined to THIS LocalResource's own namespace (#10).
-		//
-		// The read below uses the PROVIDER's ServiceAccount, not the author's — and that account
-		// holds a cluster-wide get on every resource, because cross-namespace refs were the point.
-		// The fetched object is then serialised in full (Secret.data included) and pushed to a git
-		// remote this same CR names. So an author-chosen namespace turned "may create a
-		// LocalResource" into "may read anything in the cluster, and publish it". Confused deputy.
-		//
-		// Refusing an out-of-namespace ref removes the author's ability to AIM that identity. It does
-		// not make the read authorized: a same-namespace read still happens as the provider, so
-		// whoever may create a LocalResource in a namespace can still read what the provider can read
-		// THERE. Closing that needs a SubjectAccessReview against the CR's author, which the CR does
-		// not record — left as an explicit follow-up rather than half-built here.
-		if err := validateFromRefNamespace(spec.FromResource.FromRef.Namespace, cr.GetNamespace()); err != nil {
-			return err
-		}
-
-		var cli dynamic.ResourceInterface
-		if spec.FromResource.FromRef.Namespace == "" {
-			// Cluster-scoped target (the kind has no namespace). Still the provider's identity, so it
-			// is in scope for the SubjectAccessReview follow-up above; left working because it is not
-			// the author-directed namespace escalation this change closes.
-			cli = e.dynamic.Resource(schema.GroupVersionResource{
-				Group:    gv.Group,
-				Version:  gv.Version,
-				Resource: spec.FromResource.FromRef.Resource,
-			})
-		} else {
-			cli = e.dynamic.Resource(schema.GroupVersionResource{
-				Group:    gv.Group,
-				Version:  gv.Version,
-				Resource: spec.FromResource.FromRef.Resource,
-			}).Namespace(spec.FromResource.FromRef.Namespace)
-		}
-		uRes, err := cli.Get(ctx, spec.FromResource.FromRef.Name, metav1.GetOptions{})
+		uRes, err := e.refs.Get(ctx, spec.FromResource.FromRef, cr.GetNamespace())
 		if err != nil {
 			return fmt.Errorf("getting resource from fromResource.FromRef: %w", err)
 		}
@@ -643,7 +665,7 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		"fromPath", fromPath,
 		"toPath", toPath)
 
-	commitFooter, err := footer.LocalResourceCommitFooter(ctx, cr, e.dynamic)
+	commitFooter, err := footer.LocalResourceCommitFooter(ctx, cr, e.refs)
 	if err != nil {
 		return fmt.Errorf("unable to compute LocalResource commit footer: %w", err)
 	}

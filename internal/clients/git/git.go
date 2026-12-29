@@ -783,6 +783,7 @@ func (s *Repo) Commit(path, msg string, opt *IndexOptions) (plumbing.Hash, error
 	return hash, nil
 }
 
+// Push and Pull use the address, the credential and the TLS setting the repository was cloned with.
 func (s *Repo) Push(ctx context.Context, downstream, branch string, insecure bool) error {
 	release, err := lockTransport(s.cookie, false)
 	if err != nil {
@@ -794,6 +795,7 @@ func (s *Repo) Push(ctx context.Context, downstream, branch string, insecure boo
 	if len(branch) == 0 {
 		return s.repo.PushContext(ctx, &git.PushOptions{
 			RemoteName:      downstream,
+			RemoteURL:       s.rawURL,
 			Auth:            s.auth,
 			InsecureSkipTLS: insecure,
 		})
@@ -828,6 +830,7 @@ func (s *Repo) Push(ctx context.Context, downstream, branch string, insecure boo
 
 	err = s.repo.PushContext(ctx, &git.PushOptions{
 		RemoteName:      downstream,
+		RemoteURL:       s.rawURL,
 		Force:           false,
 		Auth:            s.auth,
 		InsecureSkipTLS: insecure,
@@ -856,6 +859,7 @@ func Pull(ctx context.Context, s *Repo, insecure bool) error {
 
 	err = wt.PullContext(ctx, &git.PullOptions{
 		RemoteName:      "origin",
+		RemoteURL:       s.rawURL,
 		Auth:            s.auth,
 		InsecureSkipTLS: insecure,
 	})

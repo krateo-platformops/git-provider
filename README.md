@@ -13,6 +13,8 @@ It exposes two distinct Custom Resources (CRs) to handle different use cases:
 
 ## Installation
 
+Requires Kubernetes 1.30 or later.
+
 ```bash
 $ helm repo add krateo https://charts.krateo.io
 $ helm repo update krateo
@@ -32,6 +34,7 @@ The provider controller can be configured using the following environment variab
 
 | Environment Variable | Type | Default Value | Description |
 |---------------------|------|---------------|-------------|
+| `GIT_PROVIDER_REQUIRE_SERVER_HOST` | bool | `false` | Refuse a Secret that has no `git.krateo.io/server-host` annotation (with the chart: `credentials.requireServerHost`). See [docs/credentials.md](docs/credentials.md) |
 | `GIT_PROVIDER_DEBUG` | bool | `false` | Run with debug logging |
 | `GIT_PROVIDER_SYNC_PERIOD` | duration | `1h` | Controller manager sync period (e.g., 300ms, 1.5h, or 2h45m) |
 | `GIT_PROVIDER_POLL_INTERVAL` | duration | `3m` | Poll interval controls how often an individual resource should be checked for drift |

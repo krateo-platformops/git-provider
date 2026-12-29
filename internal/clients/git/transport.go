@@ -1,9 +1,15 @@
 package git
 
 import (
+	"context"
 	"crypto/tls"
+	"errors"
+	"fmt"
 	"net/http"
+	"net/url"
+	"strings"
 
+	"github.com/go-git/go-git/v5/plumbing/protocol/packp"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	gitclient "github.com/go-git/go-git/v5/plumbing/transport/client"
 	githttp "github.com/go-git/go-git/v5/plumbing/transport/http"
@@ -54,10 +60,92 @@ type signalClient struct {
 
 // newSignalClient returns a client using jar, which may be nil.
 func newSignalClient(jar http.CookieJar) *signalClient {
-	return &signalClient{
-		verified: githttp.NewClient(&http.Client{Jar: jar, Transport: httpsignal.NewTransport(nil)}),
-		insecure: githttp.NewClient(&http.Client{Jar: jar, Transport: httpsignal.NewTransport(insecureTLS)}),
+	client := func(base http.RoundTripper) transport.Transport {
+		return githttp.NewClient(&http.Client{
+			Jar:           jar,
+			Transport:     httpsignal.NewTransport(base),
+			CheckRedirect: checkRedirect(jar != nil),
+		})
 	}
+	return &signalClient{verified: client(nil), insecure: client(insecureTLS)}
+}
+
+// redirectRefused is a redirect that is not followed, because it would take a credential to another
+// server than the one the url names. It names the target's host and nothing else of its url.
+type redirectRefused struct{ host string }
+
+func (r *redirectRefused) Error() string {
+	return fmt.Sprintf("the server redirected to %s; the credential is not sent there. If the repository has moved, put its new url in the resource.", r.host)
+}
+
+// checkRedirect is the CheckRedirect of the HTTP clients; go-git calls it after its own check. A
+// session that uses a credential (cookies says it has a cookie file) follows a redirect only to the
+// same server: same scheme, host and port as the first request, or from http to https on the same
+// host with the default ports. A session without one follows it wherever it goes.
+func checkRedirect(cookies bool) func(*http.Request, []*http.Request) error {
+	return func(req *http.Request, via []*http.Request) error {
+		first := via[0]
+		credential := cookies || first.URL.User != nil ||
+			first.Header.Get("Authorization") != "" || first.Header.Get("Cookie") != ""
+		if !credential || sameServer(first.URL, req.URL) {
+			return nil
+		}
+		return &redirectRefused{host: req.URL.Host}
+	}
+}
+
+func sameServer(from, to *url.URL) bool {
+	host := func(u *url.URL) string { return strings.TrimSuffix(strings.ToLower(u.Hostname()), ".") }
+	port := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		if strings.EqualFold(u.Scheme, "https") {
+			return "443"
+		}
+		return "80"
+	}
+	if host(from) != host(to) {
+		return false
+	}
+	if strings.EqualFold(from.Scheme, to.Scheme) {
+		return port(from) == port(to)
+	}
+	return strings.EqualFold(from.Scheme, "http") && strings.EqualFold(to.Scheme, "https") &&
+		port(from) == "80" && port(to) == "443"
+}
+
+// A redirect is followed only on the first request of a session, the one that lists the references.
+// A refused one is returned as it is: the error net/http wraps around it carries the whole url of the
+// target.
+func redirectError(err error) error {
+	var refused *redirectRefused
+	if errors.As(err, &refused) {
+		return refused
+	}
+	return err
+}
+
+type uploadPackSession struct{ transport.UploadPackSession }
+
+func (s uploadPackSession) AdvertisedReferences() (*packp.AdvRefs, error) {
+	return s.AdvertisedReferencesContext(context.TODO())
+}
+
+func (s uploadPackSession) AdvertisedReferencesContext(ctx context.Context) (*packp.AdvRefs, error) {
+	refs, err := s.UploadPackSession.AdvertisedReferencesContext(ctx)
+	return refs, redirectError(err)
+}
+
+type receivePackSession struct{ transport.ReceivePackSession }
+
+func (s receivePackSession) AdvertisedReferences() (*packp.AdvRefs, error) {
+	return s.AdvertisedReferencesContext(context.TODO())
+}
+
+func (s receivePackSession) AdvertisedReferencesContext(ctx context.Context) (*packp.AdvRefs, error) {
+	refs, err := s.ReceivePackSession.AdvertisedReferencesContext(ctx)
+	return refs, redirectError(err)
 }
 
 // pick returns the client for ep's TLS mode and the endpoint to give it. The endpoint is a copy
@@ -73,10 +161,18 @@ func (c *signalClient) pick(ep *transport.Endpoint) (transport.Transport, *trans
 
 func (c *signalClient) NewUploadPackSession(ep *transport.Endpoint, auth transport.AuthMethod) (transport.UploadPackSession, error) {
 	client, ep := c.pick(ep)
-	return client.NewUploadPackSession(ep, auth)
+	s, err := client.NewUploadPackSession(ep, auth)
+	if err != nil {
+		return nil, err
+	}
+	return uploadPackSession{s}, nil
 }
 
 func (c *signalClient) NewReceivePackSession(ep *transport.Endpoint, auth transport.AuthMethod) (transport.ReceivePackSession, error) {
 	client, ep := c.pick(ep)
-	return client.NewReceivePackSession(ep, auth)
+	s, err := client.NewReceivePackSession(ep, auth)
+	if err != nil {
+		return nil, err
+	}
+	return receivePackSession{s}, nil
 }

@@ -3,6 +3,7 @@ package localresource
 import (
 	"context"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -18,9 +19,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/tools/events"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 	"sigs.k8s.io/controller-runtime/pkg/reconcile"
 
 	"github.com/krateoplatformops/git-provider/apis"
@@ -45,21 +48,49 @@ type lifecycle struct {
 	r      *reconciler.Reconciler
 	kube   client.Client
 	req    reconcile.Request
+	// secretGets counts the reads of a Secret from the cluster.
+	secretGets *atomic.Int32
+}
+
+// lifecycleOptions change what newLifecycle builds: the LocalResource, and the cluster it reads
+// referenced resources from.
+type lifecycleOptions struct {
+	mutate  func(cr *localresourcev1alpha1.LocalResource)
+	dynamic dynamic.Interface
+	// secret changes the Secret the credentials are read from.
+	secret func(s *corev1.Secret, srv *gittest.Server)
+	// extra are more objects of the cluster.
+	extra []client.Object
+	// url gives the url of the target repository the LocalResource names, from the server that
+	// holds it; by default it is the server's own.
+	url func(t *testing.T, srv *gittest.Server) string
 }
 
 func newLifecycle(t *testing.T, syncEnabled bool) *lifecycle {
+	t.Helper()
+	return newLifecycleWith(t, syncEnabled, lifecycleOptions{})
+}
+
+func newLifecycleWith(t *testing.T, syncEnabled bool, opts lifecycleOptions) *lifecycle {
 	t.Helper()
 	target := gittest.NewRepo(t, branch)
 	target.Commit("seed")
 	srv := gittest.Serve(t, target)
 
 	content := "kind: ConfigMap"
-	cr := localResourceFor(srv.URL, localresourcev1alpha1.Credentials{AuthMethod: "bearer", SecretRef: secretRef("token")})
+	url := srv.URL
+	if opts.url != nil {
+		url = opts.url(t, srv)
+	}
+	cr := localResourceFor(url, localresourcev1alpha1.Credentials{AuthMethod: "bearer", SecretRef: secretRef("token")})
 	cr.Spec.ToRepo.Branch = branch
 	cr.Spec.FromResource = localresourcev1alpha1.FromResource{FromString: &content, FileName: "configmap.yaml"}
 	cr.Spec.CreateCommitMessage = "create"
 	cr.Spec.UpdateCommitMessage = "update"
 	cr.Spec.SyncEnabled = syncEnabled
+	if opts.mutate != nil {
+		opts.mutate(cr)
+	}
 
 	scheme := runtime.NewScheme()
 	require.NoError(t, corev1.AddToScheme(scheme))
@@ -68,7 +99,19 @@ func newLifecycle(t *testing.T, syncEnabled bool) *lifecycle {
 		ObjectMeta: metav1.ObjectMeta{Name: "git-creds", Namespace: "team-a"},
 		Data:       map[string][]byte{"token": []byte("a-token")},
 	}
-	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cr, secret).WithStatusSubresource(cr).Build()
+	if opts.secret != nil {
+		opts.secret(secret, srv)
+	}
+	gets := &atomic.Int32{}
+	kube := fake.NewClientBuilder().WithScheme(scheme).WithObjects(append([]client.Object{cr, secret}, opts.extra...)...).WithStatusSubresource(cr).
+		WithInterceptorFuncs(interceptor.Funcs{
+			Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, o ...client.GetOption) error {
+				if _, isSecret := obj.(*corev1.Secret); isSecret {
+					gets.Add(1)
+				}
+				return c.Get(ctx, key, obj, o...)
+			},
+		}).Build()
 	r := reconciler.NewReconciler(&resourcefake.Manager{Client: kube, Scheme: scheme},
 		resource.ManagedKind(localresourcev1alpha1.LocalResourceGroupVersionKind),
 		reconciler.WithExternalConnecter(&connector{
@@ -76,10 +119,11 @@ func newLifecycle(t *testing.T, syncEnabled bool) *lifecycle {
 			log:      logging.NewNopLogger(),
 			recorder: events.NewFakeRecorder(1000),
 			homeDir:  t.TempDir(),
+			dynamic:  opts.dynamic,
 		}),
 		reconciler.WithTimeout(60*time.Second),
 	)
-	return &lifecycle{t: t, target: target, srv: srv, r: r, kube: kube,
+	return &lifecycle{t: t, target: target, srv: srv, r: r, kube: kube, secretGets: gets,
 		req: reconcile.Request{NamespacedName: types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}}}
 }
 

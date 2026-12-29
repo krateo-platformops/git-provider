@@ -57,6 +57,8 @@ import (
 var (
 	testenv     env.Environment
 	clusterName string
+	// kubeconfigFile is the kind cluster's, for the tests that read from a real API server.
+	kubeconfigFile string
 )
 
 const (
@@ -95,6 +97,10 @@ func TestMain(m *testing.M) {
 
 	testenv.Setup(
 		envfuncs.CreateCluster(kindCluster, clusterName),
+		func(ctx context.Context, cfg *envconf.Config) (context.Context, error) {
+			kubeconfigFile = cfg.KubeconfigFile()
+			return ctx, nil
+		},
 		e2e.CreateNamespace(namespace),
 
 		// Start docker gitea instance

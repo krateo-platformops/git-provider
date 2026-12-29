@@ -50,18 +50,27 @@ type LocalResourceOpts struct {
 
 type ResourceRef struct {
 	// Name: Name of the resource to reference
+	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[A-Za-z0-9][-A-Za-z0-9._:]*$`
 	// +required
 	Name string `json:"name"`
 
-	// Namespace: Namespace of the resource to reference. If not set, the resource is expected to be cluster-scoped.
+	// Namespace: Namespace of the resource to reference. It must be the namespace of the LocalResource: a resource that is not namespaced is not copied.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
 	// +optional
 	Namespace string `json:"namespace,omitempty"`
 
-	// ApiVersion: API version of the resource to reference
+	// ApiVersion: API version of the resource to reference, such as `v1` or `apps/v1`
+	// +kubebuilder:validation:MaxLength=317
+	// +kubebuilder:validation:Pattern=`^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*/)?[a-z]([-a-z0-9]*[a-z0-9])?$`
 	// +required
 	ApiVersion string `json:"apiVersion"`
 
-	// Resource: Kind of the resource to reference
+	// Resource: Lowercase plural name of the resource to reference, such as `configmaps`. Secrets are not copied.
+	// +kubebuilder:validation:MaxLength=63
+	// +kubebuilder:validation:Pattern=`^[a-z]([-a-z0-9]*[a-z0-9])?$`
 	// +required
 	Resource string `json:"resource"`
 }
@@ -100,7 +109,10 @@ type FromResource struct {
 }
 
 // A LocalResourceSpec defines the desired state of a LocalResource.
-// +kubebuilder:validation:XValidation:rule="!has(oldSelf.toRepo) || self.toRepo == oldSelf.toRepo",message="toRepo is immutable once set"
+// +kubebuilder:validation:XValidation:rule="self.toRepo.url == oldSelf.toRepo.url",message="toRepo.url is immutable"
+// +kubebuilder:validation:XValidation:rule="self.toRepo.branch == oldSelf.toRepo.branch",message="toRepo.branch is immutable"
+// +kubebuilder:validation:XValidation:rule="has(self.toRepo.path) == has(oldSelf.toRepo.path) && (!has(self.toRepo.path) || self.toRepo.path == oldSelf.toRepo.path)",message="toRepo.path is immutable"
+// +kubebuilder:validation:XValidation:rule=`(has(self.toRepo.cloneFromBranch) ? self.toRepo.cloneFromBranch : "") == (has(oldSelf.toRepo.cloneFromBranch) ? oldSelf.toRepo.cloneFromBranch : "")`,message="toRepo.cloneFromBranch is immutable"
 // +kubebuilder:validation:XValidation:rule="self.syncEnabled || self.override || !has(oldSelf.placeholdersToOverride) || self.placeholdersToOverride == oldSelf.placeholdersToOverride",message="placeholdersToOverride is immutable when syncEnabled is false"
 // +kubebuilder:validation:XValidation:rule="self.syncEnabled || self.override || !has(oldSelf.fromResource.fromYaml) || self.fromResource.fromYaml == oldSelf.fromResource.fromYaml",message="fromResource.fromYaml is immutable when syncEnabled is false"
 // +kubebuilder:validation:XValidation:rule="self.syncEnabled || self.override || !has(oldSelf.fromResource.fromString) || self.fromResource.fromString == oldSelf.fromResource.fromString",message="fromResource.fromString is immutable when syncEnabled is false"

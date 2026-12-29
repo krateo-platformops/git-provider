@@ -21,6 +21,7 @@ func TestLoadExternalClientOpts(t *testing.T) {
 	// Create the Repo object
 
 	cr := &repov1alpha1.Repo{
+		ObjectMeta: metav1.ObjectMeta{Namespace: "default"},
 		Spec: repov1alpha1.RepoSpec{
 			FromRepo: repov1alpha1.FromRepoOpts{
 				RepoOpts: repov1alpha1.RepoOpts{
@@ -73,7 +74,7 @@ func TestLoadExternalClientOpts(t *testing.T) {
 	require.NoError(t, kc.Create(ctx, fromRepoSecret))
 	require.NoError(t, kc.Create(ctx, toRepoSecret))
 
-	opts, err := loadExternalClientOpts(ctx, kc, cr)
+	opts, err := loadExternalClientOpts(ctx, kc, cr, nil)
 	require.NoError(t, err)
 
 	expectedOpts := &externalClientOpts{
@@ -122,7 +123,7 @@ func TestGetRepoCookies(t *testing.T) {
 		},
 	}
 
-	cookies, err := getRepoCookies(ctx, kc, opts)
+	cookies, err := getRepoCookies(ctx, kc, "default", opts, false, nil)
 	require.NoError(t, err)
 
 	expectedCookies := []byte("repo-cookie")

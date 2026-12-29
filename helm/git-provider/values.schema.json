@@ -148,6 +148,18 @@
       "type": "object",
       "title": "Affinity"
     },
+    "credentials": {
+      "type": "object",
+      "title": "Credentials",
+      "additionalProperties": false,
+      "properties": {
+        "requireServerHost": {
+          "type": "boolean",
+          "title": "Require the server annotation on Secrets",
+          "description": "Refuse a Secret that has no git.krateo.io/server-host annotation."
+        }
+      }
+    },
     "env": {
       "type": "object",
       "title": "Environment variables",
