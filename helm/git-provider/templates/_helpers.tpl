@@ -47,7 +47,7 @@ Selector labels
 */}}
 {{- define "git-provider.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "git-provider.name" . | quote }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 
 {{/*

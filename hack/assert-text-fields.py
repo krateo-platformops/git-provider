@@ -62,7 +62,9 @@ ENV = ["GIT_PROVIDER_DEBUG", "GIT_PROVIDER_POLL_INTERVAL", "GIT_PROVIDER_RATE_LI
 FIELDS = {
     "nameOverride": (labels, True),
     "fullnameOverride": (names, True),
-    "serviceAccount.name": (lambda d: [pod(d)["serviceAccountName"], one(d, "ServiceAccount")["metadata"]["name"]], True),
+    # the pod, the account that is created and the one that gets the role
+    "serviceAccount.name": (lambda d: [pod(d)["serviceAccountName"], one(d, "ServiceAccount")["metadata"]["name"],
+                                       one(d, "ClusterRoleBinding")["subjects"][0]["name"]], True),
     "image.repository": (lambda d: [container(d)["image"].rsplit(":", 1)[0]], True),
     "image.tag": (lambda d: [container(d)["image"].split(":", 1)[1]], True),
     "image.pullPolicy": (lambda d: [container(d)["imagePullPolicy"]], True),
@@ -95,11 +97,11 @@ with open(meta, "w") as f:
     f.write(stamped)
 
 
-def helm(vals, *flags):
+def helm(vals, *flags, release="r", namespace="ns"):
     with tempfile.NamedTemporaryFile("w", suffix=".json") as f:
         json.dump(vals, f)
         f.flush()
-        return subprocess.run(["helm", "template", "r", copy, "-n", "ns", "-f", f.name, *flags], capture_output=True, text=True)
+        return subprocess.run(["helm", "template", release, copy, "-n", namespace, "-f", f.name, *flags], capture_output=True, text=True)
 
 
 with open(os.path.join(copy, "values.schema.json")) as f:
@@ -131,6 +133,20 @@ for path, (read, is_name) in FIELDS.items():
         if wrong:
             errors.append("%s=%r comes back as %r in %d of %d places" % (path, text, wrong[0], len(wrong), len(got)))
         checked += len(got)
+
+# the names of the release and its namespace are texts too
+r = helm({}, release="123", namespace="456")
+if r.returncode:
+    errors.append("release 123 in namespace 456 does not render: %s" % r.stderr.strip().splitlines()[0])
+else:
+    docs = [d for d in yaml.safe_load_all(r.stdout) if d]
+    got = [d["metadata"]["labels"]["app.kubernetes.io/instance"] for d in docs]
+    if set(got) != {"123"}:
+        errors.append("release 123: the instance label comes back as %r" % got[0])
+    space = one(docs, "ClusterRoleBinding")["subjects"][0]["namespace"]
+    if space != "456":
+        errors.append("namespace 456 comes back as %r" % space)
+    checked += len(got) + 1
 
 if errors:
     print("\n".join(errors))
