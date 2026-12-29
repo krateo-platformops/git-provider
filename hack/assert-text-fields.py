@@ -148,6 +148,22 @@ else:
         errors.append("namespace 456 comes back as %r" % space)
     checked += len(got) + 1
 
+# create false: refused without a name, by the schema and by the template; with a name, the pod and the role use it
+for flags in ([], ["--skip-schema-validation"]):
+    for name in ({}, {"name": ""}):
+        r = helm({"serviceAccount": {"create": False, **name}}, *flags)
+        if r.returncode == 0 or "serviceAccount" not in r.stderr:
+            errors.append("serviceAccount.create false without a name is accepted %s" % " ".join(flags))
+r = helm({"serviceAccount": {"create": False, "name": "mine"}})
+if r.returncode:
+    errors.append("serviceAccount.create false with a name does not render: %s" % r.stderr.strip().splitlines()[0])
+else:
+    docs = [d for d in yaml.safe_load_all(r.stdout) if d]
+    got = [pod(docs)["serviceAccountName"], one(docs, "ClusterRoleBinding")["subjects"][0]["name"]]
+    if got != ["mine", "mine"] or any(d["kind"] == "ServiceAccount" for d in docs):
+        errors.append("serviceAccount.create false with the name mine: pod and role use %s" % got)
+    checked += len(got)
+
 if errors:
     print("\n".join(errors))
     sys.exit(1)
