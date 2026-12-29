@@ -47,7 +47,7 @@ Selector labels
 */}}
 {{- define "git-provider.selectorLabels" -}}
 app.kubernetes.io/name: {{ include "git-provider.name" . | quote }}
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end }}
 
 {{/*
@@ -56,7 +56,9 @@ Create the name of the service account to use
 {{- define "git-provider.serviceAccountName" -}}
 {{- if .Values.serviceAccount.create }}
 {{- default (include "git-provider.fullname" .) .Values.serviceAccount.name }}
+{{- else if .Values.serviceAccount.name }}
+{{- .Values.serviceAccount.name }}
 {{- else }}
-{{- default "default" .Values.serviceAccount.name }}
+{{- fail "serviceAccount.name is required when serviceAccount.create is false: the ClusterRole is bound to it, and not to the namespace's default ServiceAccount" }}
 {{- end }}
 {{- end }}

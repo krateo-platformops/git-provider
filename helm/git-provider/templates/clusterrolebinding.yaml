@@ -10,5 +10,5 @@ roleRef:
   name: {{ include "git-provider.fullname" . | quote }}
 subjects:
 - kind: ServiceAccount
-  name: {{ include "git-provider.fullname" . | quote }}
-  namespace: {{ .Release.Namespace }}
+  name: {{ include "git-provider.serviceAccountName" . | quote }}
+  namespace: {{ .Release.Namespace | quote }}

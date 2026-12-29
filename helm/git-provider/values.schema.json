@@ -75,7 +75,34 @@
           "title": "Service account name",
           "pattern": "^([a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$"
         }
-      }
+      },
+      "if": {
+        "properties": {
+          "create": {
+            "const": false
+          }
+        },
+        "required": [
+          "create"
+        ]
+      },
+      "then": {
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "minLength": 1
+          }
+        }
+      },
+      "description": "The ServiceAccount the controller runs as, which its ClusterRole is bound to. With create false, name is required.",
+      "x-kubernetes-validations": [
+        {
+          "rule": "!has(self.create) || self.create || (has(self.name) && size(self.name) > 0)",
+          "message": "serviceAccount.create false needs serviceAccount.name"
+        }
+      ]
     },
     "podAnnotations": {
       "type": "object",
