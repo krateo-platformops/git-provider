@@ -27,6 +27,9 @@ For detailed configuration, templating rules, and synchronization behavior, plea
 
 *   📖 [**Repo CR Documentation**](docs/repo.md)
 *   📖 [**LocalResource CR Documentation**](docs/local-resource.md)
+*   📖 [**Credentials and references**](docs/credentials.md)
+
+All pages: [docs/index.md](docs/index.md).
 
 ## Environment Variables
 
