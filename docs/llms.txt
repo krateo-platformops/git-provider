@@ -1,0 +1,13 @@
+# git-provider: LLM doc index. Read the files at the tag you run.
+# One line per file. A Krateo provider with two kinds in git.krateo.io: Repo (Git to Git) and LocalResource (cluster or text to Git).
+# Two charts, updated in one step: git-provider-crds (definitions) and git-provider (controller).
+
+docs/index.md: the map of these docs, what the two kinds do
+docs/repo.md: the Repo kind: templating engines and values, enableUpdate and override with a behavior matrix, authentication methods, branches, Azure DevOps, .krateoignore, example
+docs/local-resource.md: the LocalResource kind: sources fromYaml, fromRef and fromString, file names, templating and delimiters, syncEnabled and override with a behavior matrix, examples
+docs/credentials.md: where a Secret or ConfigMap is read from, the annotation git.krateo.io/server-host and the condition CredentialServerNamed, credentials.requireServerHost, redirects, upgrading
+README.md: installation, the environment variables of the controller
+SECURITY.md: how to report a security problem
+crds/git.krateo.io_repoes.yaml: every field of Repo
+crds/git.krateo.io_localresources.yaml: every field of LocalResource
+helm/git-provider/values.yaml: the values of the controller chart
