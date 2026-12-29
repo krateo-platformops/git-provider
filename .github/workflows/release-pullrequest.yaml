@@ -62,6 +62,12 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version: 'stable'
+      # The text values of the chart: quoted where a template writes them, with a pattern in the schema. A step here,
+      # not a new job: the ruleset of main requires a fixed list of check names.
+      - name: Check the chart's text values
+        run: |
+          python3 -c 'import yaml' || pip install pyyaml
+          python3 hack/assert-text-fields.py .
       - name: Gather dependencies
         run: go mod download
       - name: Run coverage

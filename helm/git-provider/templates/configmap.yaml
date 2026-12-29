@@ -1,12 +1,12 @@
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ include "git-provider.fullname" . }}
+  name: {{ include "git-provider.fullname" . | quote }}
   labels:
     {{- include "git-provider.labels" . | nindent 4 }}
 data:
   {{- range $key, $value := .Values.env }}
-  {{ $key }}: {{ $value | quote }}
+  {{ $key | quote }}: {{ $value | quote }}
   {{- end }}
   {{- if not (hasKey (.Values.env | default dict) "GIT_PROVIDER_REQUIRE_SERVER_HOST") }}
   GIT_PROVIDER_REQUIRE_SERVER_HOST: {{ (.Values.credentials).requireServerHost | default false | quote }}
