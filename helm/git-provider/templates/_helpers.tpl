@@ -46,7 +46,7 @@ app.kubernetes.io/managed-by: {{ .Release.Service }}
 Selector labels
 */}}
 {{- define "git-provider.selectorLabels" -}}
-app.kubernetes.io/name: {{ include "git-provider.name" . }}
+app.kubernetes.io/name: {{ include "git-provider.name" . | quote }}
 app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
