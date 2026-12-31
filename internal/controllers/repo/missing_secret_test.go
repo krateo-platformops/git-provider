@@ -91,3 +91,20 @@ func TestMissingSecretIsNamedAndTheRepoGoesOnOnceItIsThere(t *testing.T) {
 		}
 	}
 }
+
+// The namespace of every reference is checked before the first Secret is read: a Secret of another
+// namespace is refused as such, also when the other repository's Secret does not exist.
+func TestSecretOfAnotherNamespaceIsRefusedBeforeAMissingOneIsReported(t *testing.T) {
+	for name, refs := range map[string][2]*commonv1.SecretKeySelector{
+		"fromRepo is missing": {sel("", "late", "token"), sel("team-b", "token", "token")},
+		"toRepo is missing":   {sel("team-b", "token", "token"), sel("", "late", "token")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kube, gets := counting(secret("token", nil))
+			_, err := observeRefused(t, kube, repoWith(refs[0], refs[1]))
+			require.ErrorContains(t, err, `Secret "token" can't be used from namespace`)
+			require.NotContains(t, err.Error(), "late")
+			require.Zero(t, gets.Load(), "nothing may be read")
+		})
+	}
+}
