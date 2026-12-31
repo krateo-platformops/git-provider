@@ -93,6 +93,12 @@ func checkPath(fs billy.Filesystem, path string) error {
 	return nil
 }
 
+// CheckPath is the check that a copy makes before each write, for a caller that writes to a
+// repository itself.
+func CheckPath(fs billy.Filesystem, path string) error {
+	return checkPath(fs, path)
+}
+
 func withoutPath(err error) error {
 	var pe *os.PathError
 	if errors.As(err, &pe) {

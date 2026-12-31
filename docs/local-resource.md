@@ -202,16 +202,42 @@ A read of the target that fails (no access, a server error, a rate limit, an emp
 *   **`true` (Destructive):** The provider will override the existing files in the destination repository's specified path with the files from the source. 
 
 > [!CAUTION]
-> Avoid using `override: true` with `path: "/"` as it will overwrite repository service folders like `.git`, `.github`, `.gitignore`, etc.
+> With `override: true` a file that has the name this resource writes is replaced, whoever wrote it. No other file is changed or deleted.
 
 ### Behavior Matrix
 
 | `syncEnabled` | `override` | Behavior |
 | :--- | :--- | :--- |
 | `false` | `false` | **One-shot Add/Update:** Pushes the file once. Leaves other files in the directory intact. Source fields become immutable. |
-| `false` | `true` | **One-shot Replace:** Pushes the file once. **Deletes all other files** in the target `path`. Source fields become immutable. |
-| `true` | `false` | **Continuous Sync Add/Update:** Pushes the file and updates it whenever the source changes. Leaves other files in the directory intact. |
-| `true` | `true` | **Continuous Sync Replace:** Pushes the file and updates it whenever the source changes. **Deletes all other files** in the target `path` on every sync. |
+| `false` | `true` | **One-shot Replace:** Pushes the file once, replacing a file with the same name. Leaves other files in the directory intact. Source fields become immutable. |
+| `true` | `false` | **Continuous Sync Add/Update:** Pushes the file and updates it whenever the source changes, as long as the file holds what this resource wrote. Leaves other files in the directory intact. |
+| `true` | `true` | **Continuous Sync Replace:** Pushes the file and updates it whenever the source changes, replacing a file with the same name whoever wrote it. Leaves other files in the directory intact. |
+
+### What an update replaces with `override: false`
+
+With `syncEnabled: true` and `override: false`, an update writes one file, the one this resource renders, and leaves everything else in the repository as it is. It replaces that file only when the file holds what this resource wrote: a commit whose footer names this `LocalResource` put that content there. A file that is not there is written.
+
+An update is **refused** when the file holds other content: someone changed it after this resource wrote it, another `LocalResource` or a person wrote it, or the history of the branch was rewritten and the footer went with it. Nothing is written, `Ready` is `False` with reason `BlockedUntilSpecChange`, `Synced` is `False` with reason `ReconcileError`, and the message names the file. `status.refused` records what was refused. While it is refused the provider reads only the head of the branch, and downloads nothing.
+
+The reason `BlockedUntilSpecChange` means here that the resource waits for somebody: besides a change of the spec, it also clears when somebody changes the branch. The provider tries again when the source changes, when the branch gets a new commit, or when one of these is done:
+
+*   remove or rename the file on the branch;
+*   set `spec.fromResource.fileName` to a free name;
+*   set `spec.override` to `true` to replace the file.
+
+When the branch does not exist on the remote and the refusal comes from the content of `cloneFromBranch`, a new commit on that branch is not noticed: change the spec.
+
+**A changed file name.** When `fileName` changes (or, without `fileName`, the kind, name or namespace of the manifest), the update writes the file under the new name. The file with the old name stays in the repository.
+
+**Several `LocalResource` objects and one file.** The one that wrote the content that is there can update it. The others are refused when their source changes.
+
+A commit names the namespace and the name of the `LocalResource`, not the cluster. Two resources with the same namespace and name on two clusters therefore count as one: if both write the same file of the same branch with different content, they replace it in turn, with a commit each time. Give them different names, files or branches.
+
+**A link in the path.** When a folder of the path is a symbolic link on the branch, a file that is already there counts as not written by this resource.
+
+**A file that is there before the first commit** is not overwritten by the first sync with `override: false`, and the resource reports `Available`. Later changes of the source are not written to it either.
+
+A change of the source that leaves the file as it is commits nothing. The resource stays `Available`, and `status.syncedSpecHash` records that the source was taken into account.
 
 ## Advanced Configuration
 
@@ -226,6 +252,8 @@ The `authMethod` field dictates how the provider authenticates with the destinat
 *   **`cookiefile`:** Authentication via a Git cookie file. Requires `secretRef` (containing the file contents). `usernameRef` is ignored.
 
 `toRepo.credentials` can be edited at any time, for example to name another Secret or to change the `authMethod`. The next reconcile uses the new values, and changing them makes no commit by itself. The other fields of `toRepo` (`url`, `branch`, `path` and `cloneFromBranch`) cannot be added, changed or removed once the resource is created.
+
+`toRepo.path` cannot be empty: leave it out for the root (`/`), or name a folder.
 
 ### Branch Creation & Orphan Branches
 When pushing to the destination repository (`toRepo`), if the target `branch` does not exist, the provider will create it. The behavior is controlled by the `cloneFromBranch` field:
