@@ -87,9 +87,9 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 | `enableUpdate` | `override` | Behavior |
 | :--- | :--- | :--- |
 | `false` | `false` | **One-shot Add/Update:** Copies and templates files once. Leaves other files in the destination directory intact. |
-| `false` | `true` | **One-shot Replace:** Copies and templates files once. **Deletes all other files** in the destination `path`. |
+| `false` | `true` | **One-shot Replace:** Copies and templates files once, replacing files that have the same name. No file is deleted. |
 | `true` | `false` | **Continuous Sync Add/Update:** Re-syncs whenever the source repo gets new commits. Leaves other files in the destination directory intact. |
-| `true` | `true` | **Continuous Sync Replace:** Re-syncs whenever the source repo gets new commits. **Deletes all other files** in the destination `path` on every sync. |
+| `true` | `true` | **Continuous Sync Replace:** Re-syncs whenever the source repo gets new commits, replacing files that have the same name. No file is deleted, also not one removed from the source. |
 
 ## Advanced Configuration
 

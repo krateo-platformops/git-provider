@@ -247,6 +247,9 @@ spec:
                       If in spec.toLocalResource, represents the folder to use as
                       destination.'
                     type: string
+                    x-kubernetes-validations:
+                    - message: leave toRepo.path out for the root, or name a folder
+                      rule: self != ""
                   url:
                     description: 'Url: url of the remote repository'
                     type: string
@@ -346,6 +349,30 @@ spec:
                   - type
                   type: object
                 type: array
+              refused:
+                description: |-
+                  Refused: the last update that was not written, because the file on the target branch holds
+                  content this resource did not write. Cleared by the next successful sync
+                properties:
+                  commit:
+                    description: 'Commit: head of the target branch at that time,
+                      empty when the branch did not exist'
+                    type: string
+                  message:
+                    description: 'Message: why it was not written and what to do'
+                    type: string
+                  specHash:
+                    description: 'SpecHash: identifies the source that was not written'
+                    type: string
+                required:
+                - message
+                - specHash
+                type: object
+              syncedSpecHash:
+                description: |-
+                  SyncedSpecHash: identifies the source the target branch was last brought in line with, so a
+                  changed source that leaves the file as it is does not count as a change still to be written
+                type: string
               targetBranch:
                 description: 'TargetBranch: branch where commit was done'
                 type: string

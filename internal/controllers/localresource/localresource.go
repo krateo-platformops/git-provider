@@ -277,6 +277,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(err)
 	}
 
+	// A refusal that still holds is answered from the head of the branch alone, with no clone:
+	// Update would only refuse the same.
+	if refused, err := e.standingRefusal(ctx, cr); err != nil {
+		log.Debug("Unable to read the head of the target branch", "msg", err.Error())
+		return reconciler.ExternalObservation{}, err
+	} else if refused != nil {
+		return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(e.refuse(cr, refused))
+	}
+
 	// recordedCommit is the commit this resource last wrote, as its status records it. Whether it
 	// is still on the target branch is read from the same walk of the history as the footers.
 	recordedCommit := cr.Status.TargetCommitId
@@ -285,6 +294,7 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	}
 
 	var hasGitProviderPreviuslyCommitted, recordedCommitReachable bool
+	var currentSpecHash string
 	if hash, branchFound, err := git.WalkBranchHistory(ratelimitkey.WithRemote(ctx, cr.Spec.ToRepo.Url, cr.Spec.ToRepo.Credentials.SecretRef), git.ListOptions{
 		URL:        cr.Spec.ToRepo.Url,
 		Auth:       e.cfg.ToRepoCreds.Transport,
@@ -302,11 +312,14 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 			return false
 		}
 		e.log.Debug("Parsed commit footer", "namespace", namespace, "name", name, "specHash", specHash)
-		if namespace == cr.GetNamespace() && name == cr.GetName() {
-			hasGitProviderPreviuslyCommitted = true
-			e.log.Debug("Found previous commit from git-provider for this LocalResource", "commitId", commit.Hash.String())
+		// Only the newest commit of this LocalResource says what the target holds. An older one with
+		// the same hash is what a source that was changed and then changed back would find.
+		if namespace != cr.GetNamespace() || name != cr.GetName() || hasGitProviderPreviuslyCommitted {
+			return false
 		}
-		currentSpecHash, err := footer.CalculateLocalResourceSpecHash(ctx, cr, e.refs)
+		hasGitProviderPreviuslyCommitted = true
+		e.log.Debug("Found previous commit from git-provider for this LocalResource", "commitId", commit.Hash.String())
+		currentSpecHash, err = footer.CalculateLocalResourceSpecHash(ctx, cr, e.refs)
 		if err != nil {
 			return false
 		}
@@ -327,7 +340,8 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		// target repository is such an error. branchFound is the remote's own answer that it has
 		// no such branch, which observeLostCommit treats differently from a branch that was read.
 		return e.observeLostCommit(cr, recordedCommit, branchFound)
-	} else if hash.IsZero() && hasGitProviderPreviuslyCommitted {
+	} else if hash.IsZero() && hasGitProviderPreviuslyCommitted &&
+		(currentSpecHash == "" || currentSpecHash != cr.Status.SyncedSpecHash) {
 		log.Debug("Target LocalResource spec is not up-to-date", "commitId", cr.Status.TargetCommitId, "branch", cr.Status.TargetBranch)
 		// An earlier commit of this LocalResource is on the branch, so the target holds an older
 		// version of it: Available. ResourceUpToDate=false carries the drift. Update commits the current
@@ -343,7 +357,13 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		cr.Status.TargetCommitId = hash.String()
 		cr.Status.TargetBranch = cr.Spec.ToRepo.Branch
 
+		cr.Status.Refused = nil
+
 		log.Debug("Target LocalResource spec is synced", "commitId", cr.Status.TargetCommitId, "branch", cr.Status.TargetBranch)
+	} else if hash.IsZero() && hasGitProviderPreviuslyCommitted {
+		// The newest commit is for an earlier source, and writing the current one changed nothing.
+		cr.Status.Refused = nil
+		log.Debug("Target LocalResource already holds the current source", "branch", cr.Status.TargetBranch)
 	} else {
 		log.Debug("No previous commit from git-provider found for this LocalResource", "hash", hash.String(), "hasGitProviderPreviuslyCommitted", hasGitProviderPreviuslyCommitted)
 	}
@@ -454,7 +474,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	}
 	log.Info("Creating resource")
 	cr.Status.SetConditions(commonv1.Creating())
-	return e.syncWithRetry(ctx, cr, cr.Spec.CreateCommitMessage)
+	return e.syncWithRetry(ctx, cr, cr.Spec.CreateCommitMessage, false)
 }
 
 func (e *external) Update(ctx context.Context, mg resource.Managed) error {
@@ -475,7 +495,7 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 
 	log.Info("Updating resource")
 	cr.Status.SetConditions(commonv1.Creating())
-	return e.syncWithRetry(ctx, cr, cr.Spec.UpdateCommitMessage)
+	return e.syncWithRetry(ctx, cr, cr.Spec.UpdateCommitMessage, !cr.Spec.Override)
 }
 
 func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
@@ -524,13 +544,13 @@ func isRefContention(err error) bool {
 
 // syncWithRetry runs SyncLocalResources, re-cloning and retrying while the branch is being moved by
 // a sibling. Any other error is returned immediately — this is a contention retry, not a blanket one.
-func (e *external) syncWithRetry(ctx context.Context, cr *localResourcev1alpha1.LocalResource, commitMessage string) error {
+func (e *external) syncWithRetry(ctx context.Context, cr *localResourcev1alpha1.LocalResource, commitMessage string, updateOwn bool) error {
 	log := contexttools.LoggerFromCtx(ctx, e.log)
 	var lastErr error
 	attempt := 0
 	err := wait.ExponentialBackoffWithContext(ctx, refContentionRetry, func(ctx context.Context) (bool, error) {
 		attempt++
-		lastErr = e.SyncLocalResources(ctx, cr, commitMessage)
+		lastErr = e.SyncLocalResources(ctx, cr, commitMessage, updateOwn)
 		if lastErr == nil {
 			return true, nil
 		}
@@ -547,7 +567,9 @@ func (e *external) syncWithRetry(ctx context.Context, cr *localResourcev1alpha1.
 	return err
 }
 
-func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1alpha1.LocalResource, commitMessage string) error {
+// SyncLocalResources writes the source to the target branch. updateOwn is an update with override
+// false: the files this resource wrote are replaced, and nothing else.
+func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1alpha1.LocalResource, commitMessage string, updateOwn bool) error {
 	spec := cr.Spec.DeepCopy()
 
 	// A reference that is refused sends no request, to the cluster or to the repository.
@@ -644,11 +666,37 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 	}
 	opts = append(opts, tplOpts...)
 
-	co, err := copier.NewCopier(fromLocal, toRepo.FS(), opts...)
+	commitFooter, err := footer.LocalResourceCommitFooter(ctx, cr, e.refs)
 	if err != nil {
-		return fmt.Errorf("unable to create copier: %w", err)
+		return fmt.Errorf("unable to compute LocalResource commit footer: %w", err)
 	}
-	if err := co.Copy(override); err != nil {
+	_, _, specHash, err := footer.ParseLocalResourceCommitFooter(commitFooter)
+	if err != nil {
+		return fmt.Errorf("unable to read LocalResource commit footer: %w", err)
+	}
+
+	if updateOwn {
+		err = updateOwnFiles(cr, toRepo, fromLocal, toPath, opts)
+	} else {
+		var co *copier.Copier
+		co, err = copier.NewCopier(fromLocal, toRepo.FS(), opts...)
+		if err != nil {
+			return fmt.Errorf("unable to create copier: %w", err)
+		}
+		err = co.Copy(override)
+	}
+	var foreign *foreignFileError
+	if errors.As(err, &foreign) {
+		head := ""
+		if !toRepo.IsNewBranch() {
+			if head, err = toRepo.GetLatestCommit(toRepo.CurrentBranch()); err != nil {
+				return fmt.Errorf("unable to get latest commit from target LocalResource: %w", err)
+			}
+		}
+		cr.Status.Refused = &localResourcev1alpha1.RefusedWrite{SpecHash: specHash, Commit: head, Message: foreign.Error()}
+		return e.refuse(cr, cr.Status.Refused)
+	}
+	if err != nil {
 		// Name the offending files on the status. The renderer's own message positions itself
 		// against an anonymous template, so without this the operator sees a line number with
 		// no file attached.
@@ -665,10 +713,6 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		"fromPath", fromPath,
 		"toPath", toPath)
 
-	commitFooter, err := footer.LocalResourceCommitFooter(ctx, cr, e.refs)
-	if err != nil {
-		return fmt.Errorf("unable to compute LocalResource commit footer: %w", err)
-	}
 	commitMessage = fmt.Sprintf("%s\n\n%s", commitMessage, commitFooter)
 	toLocalResourceCommitIdObj, err := toRepo.Commit(".", commitMessage, &git.IndexOptions{
 		OriginRepo: nil,
@@ -686,6 +730,10 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		meta.SetExternalName(cr, toLocalResourceCommitId)
 		cr.Status.TargetCommitId = toLocalResourceCommitId
 		cr.Status.TargetBranch = toRepo.CurrentBranch()
+		cr.Status.SyncedSpecHash = specHash
+		cr.Status.Refused = nil
+		// There was nothing to commit, so nothing is being created.
+		cr.Status.SetConditions(commonv1.Available())
 
 		// SAME RETRY AS THE COMMITTED PATH, and this branch needs it MORE, not less.
 		//
@@ -717,6 +765,8 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 	meta.SetExternalName(cr, toLocalResourceCommitId)
 	cr.Status.TargetCommitId = toLocalResourceCommitId
 	cr.Status.TargetBranch = toRepo.CurrentBranch()
+	cr.Status.SyncedSpecHash = specHash
+	cr.Status.Refused = nil
 	if err := e.updateStatusWithRetry(ctx, cr); err != nil {
 		return fmt.Errorf("unable to update status: %w", err)
 	}

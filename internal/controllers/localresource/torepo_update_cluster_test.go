@@ -263,8 +263,4 @@ func TestAPIServerEmptyCloneFromBranch(t *testing.T) {
 	require.ErrorContains(t, update(t, resources, "empty", set("cloneFromBranch", "main")), "toRepo.cloneFromBranch is immutable")
 	require.ErrorContains(t, update(t, resources, "set", unset("cloneFromBranch")), "toRepo.cloneFromBranch is immutable")
 	require.ErrorContains(t, update(t, resources, "set", set("cloneFromBranch", "")), "toRepo.cloneFromBranch is immutable")
-
-	// An explicit empty path: what the same update does is only reported.
-	createLocalResource(t, resources, group, "emptypath", map[string]any{"path": ""})
-	t.Logf("empty path: update of the whole object: %v", typedUpdate(t, resources, "emptypath"))
 }

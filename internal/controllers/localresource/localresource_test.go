@@ -643,16 +643,7 @@ spec:
 				filename:   "local_fromString_override_false.yaml",
 				patch:      `[{"op": "replace","path": "/spec/fromResource/fromString","value": "Overridden Value!"}]`,
 				patchError: true,
-				expected: `kind: RemoteRepo
-apiVersion: test.com/v6
-metadata:
-  name: example-repo
-  namespace: default
-spec:
-  zipArchive: false
-  authMethod: generic
-  branch: main
-  placeholderTest: "42"`, // value should not change as override is false
+				expected:   `Overridden Value!`, // the resource wrote this file itself, so it updates it
 			},
 		}
 
@@ -790,17 +781,8 @@ spec:
 			},
 			{
 				filename: "local_fromString_override_false.yaml",
-				patch:    `[{"op": "replace","path": "/spec/fromResource/fromString","value": "Overridden Value!"}]`,
-				expected: `kind: RemoteRepo
-apiVersion: test.com/v6
-metadata:
-  name: example-repo
-  namespace: default
-spec:
-  zipArchive: false
-  authMethod: generic
-  branch: main
-  placeholderTest: "42"`, // value should not change as override is false
+				patch:    `[{"op": "replace","path": "/spec/fromResource/fromString","value": "Recreated Value!"}]`,
+				expected: `Recreated Value!`, // the commit of the deleted resource names it, so the file is still its own
 			},
 		}
 		r, err := resources.New(cfg.Client().RESTConfig())

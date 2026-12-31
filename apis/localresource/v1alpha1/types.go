@@ -30,6 +30,7 @@ type LocalResourceOpts struct {
 	// Path: if in spec.fromLocalResource, Represents the folder to clone from. If not set the entire repository is cloned. If in spec.toLocalResource, represents the folder to use as destination.
 	// +kubebuilder:default:="/"
 	// +optional
+	// +kubebuilder:validation:XValidation:rule=`self != ""`,message="leave toRepo.path out for the root, or name a folder"
 	Path string `json:"path,omitempty"`
 
 	// Branch: if in spec.fromLocalResource, the branch to copy from. If in spec.toLocalResource, represents the branch to populate; If the branch does not exist on remote is created by the provider.
@@ -172,6 +173,16 @@ type LocalResourceSpec struct {
 // A LocalResourceStatus represents the observed state of a LocalResource.
 type LocalResourceStatus struct {
 	prv1.ConditionedStatus `json:",inline"`
+	// SyncedSpecHash: identifies the source the target branch was last brought in line with, so a
+	// changed source that leaves the file as it is does not count as a change still to be written
+	// +optional
+	SyncedSpecHash string `json:"syncedSpecHash,omitempty"`
+
+	// Refused: the last update that was not written, because the file on the target branch holds
+	// content this resource did not write. Cleared by the next successful sync
+	// +optional
+	Refused *RefusedWrite `json:"refused,omitempty"`
+
 	// TargetCommitId: last commit identifier of the target LocalResource
 	TargetCommitId string `json:"targetCommitId,omitempty"`
 
@@ -183,6 +194,17 @@ type LocalResourceStatus struct {
 	// published rather than what was.
 	// +optional
 	TemplatingErrors []commonapis.TemplatingError `json:"templatingErrors,omitempty"`
+}
+
+// RefusedWrite is an update that was not written to the target.
+type RefusedWrite struct {
+	// SpecHash: identifies the source that was not written
+	SpecHash string `json:"specHash"`
+	// Commit: head of the target branch at that time, empty when the branch did not exist
+	// +optional
+	Commit string `json:"commit,omitempty"`
+	// Message: why it was not written and what to do
+	Message string `json:"message"`
 }
 
 // +kubebuilder:object:root=true

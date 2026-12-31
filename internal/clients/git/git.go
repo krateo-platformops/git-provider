@@ -27,8 +27,10 @@ import (
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/go-git/go-git/v5/plumbing/protocol/packp/capability"
+	"github.com/go-git/go-git/v5/plumbing/storer"
 	"github.com/go-git/go-git/v5/plumbing/transport"
 	"github.com/go-git/go-git/v5/storage/filesystem"
 	"github.com/krateoplatformops/git-provider/internal/utils"
@@ -781,6 +783,107 @@ func (s *Repo) Commit(path, msg string, opt *IndexOptions) (plumbing.Hash, error
 	}
 
 	return hash, nil
+}
+
+// IsNewBranch reports whether Clone made the branch locally because the remote does not have it.
+func (s *Repo) IsNewBranch() bool {
+	return ptr.Deref(s.isNewBranch, false)
+}
+
+// WroteFile reports whether what file holds at HEAD was put there by a commit whose message own
+// accepts: that commit changed the file, to the same content and mode it has now.
+func (s *Repo) WroteFile(file string, own func(message string) bool) (bool, error) {
+	head, err := s.repo.Head()
+	if errors.Is(err, plumbing.ErrReferenceNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, fmt.Errorf("failed to get HEAD: %w", err)
+	}
+	commit, err := s.repo.CommitObject(head.Hash())
+	if err != nil {
+		return false, fmt.Errorf("failed to get the HEAD commit: %w", err)
+	}
+
+	name := strings.TrimPrefix(path.Clean("/"+file), "/")
+	current, found, err := entryAt(commit, name)
+	if err != nil || !found {
+		return false, err
+	}
+
+	iter, err := s.repo.Log(&git.LogOptions{From: head.Hash()})
+	if err != nil {
+		return false, fmt.Errorf("failed to get commit history: %w", err)
+	}
+	defer iter.Close()
+
+	wrote := false
+	err = iter.ForEach(func(c *object.Commit) error {
+		if !own(c.Message) {
+			return nil
+		}
+		entry, found, err := entryAt(c, name)
+		if err != nil || !found || entry != current {
+			return err
+		}
+		if c.NumParents() > 0 {
+			parent, err := c.Parent(0)
+			if err != nil {
+				return err
+			}
+			before, found, err := entryAt(parent, name)
+			if err != nil {
+				return err
+			}
+			if found && before == current {
+				// The commit carries the file without having changed it.
+				return nil
+			}
+		}
+		wrote = true
+		return storer.ErrStop
+	})
+	if err != nil {
+		return false, fmt.Errorf("failed to iterate through commits: %w", err)
+	}
+	return wrote, nil
+}
+
+type fileEntry struct {
+	hash plumbing.Hash
+	mode filemode.FileMode
+}
+
+// entryAt is the content and mode of the file name in commit c, and whether c has it. A file or a
+// link where name has a folder means that c does not have it. A tree that cannot be read is an error.
+func entryAt(c *object.Commit, name string) (fileEntry, bool, error) {
+	tree, err := c.Tree()
+	if err != nil {
+		return fileEntry{}, false, fmt.Errorf("failed to get the tree of commit %s: %w", c.Hash, err)
+	}
+	parts := strings.Split(name, "/")
+	for i, part := range parts {
+		var entry *object.TreeEntry
+		for j := range tree.Entries {
+			if tree.Entries[j].Name == part {
+				entry = &tree.Entries[j]
+				break
+			}
+		}
+		if entry == nil {
+			return fileEntry{}, false, nil
+		}
+		if i == len(parts)-1 {
+			return fileEntry{hash: entry.Hash, mode: entry.Mode}, true, nil
+		}
+		if entry.Mode != filemode.Dir {
+			return fileEntry{}, false, nil
+		}
+		if tree, err = tree.Tree(part); err != nil {
+			return fileEntry{}, false, fmt.Errorf("failed to read a folder in commit %s: %w", c.Hash, err)
+		}
+	}
+	return fileEntry{}, false, nil
 }
 
 // Push and Pull use the address, the credential and the TLS setting the repository was cloned with.
