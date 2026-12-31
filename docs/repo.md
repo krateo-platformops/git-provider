@@ -76,7 +76,7 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 *   With `enableUpdate: false` the provider does not push, because that is a decision for a person. `Ready` is `False` with reason `BlockedUntilSpecChange` and `Synced` is `False` with reason `ReconcileError`; both messages say what happened and the two ways out: set `enableUpdate: true`, or recreate the resource to pin the current history. Nothing but a change to the `Repo`'s own spec clears it, so tools that wait for `Ready` can treat this reason as a failure instead of waiting.
 
 ### `override`
-*   **`false` (Default - Additive):** The provider will only add new files and update existing templated files in the destination repository. It will leave other pre-existing files in the destination path untouched.
+*   **`false` (Default - Additive):** The provider adds the files that are not in the destination. With `enableUpdate: true`, an update also replaces the files that this `Repo` wrote itself. It leaves other pre-existing files untouched: see [below](#what-an-update-replaces-with-override-false).
 *   **`true` (Destructive):** The provider will override the existing files in the destination repository with the files from the source repository. 
 
 > [!WARNING]  
@@ -86,10 +86,40 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 
 | `enableUpdate` | `override` | Behavior |
 | :--- | :--- | :--- |
-| `false` | `false` | **One-shot Add/Update:** Copies and templates files once. Leaves other files in the destination directory intact. |
+| `false` | `false` | **One-shot Add:** Copies and templates files once. Leaves other files in the destination directory intact. |
 | `false` | `true` | **One-shot Replace:** Copies and templates files once, replacing files that have the same name. No file is deleted. |
-| `true` | `false` | **Continuous Sync Add/Update:** Re-syncs whenever the source repo gets new commits. Leaves other files in the destination directory intact. |
+| `true` | `false` | **Continuous Sync Add/Update:** Re-syncs whenever the source repo gets new commits, adding new files and replacing the files that hold what this resource wrote. Leaves other files in the destination directory intact. |
 | `true` | `true` | **Continuous Sync Replace:** Re-syncs whenever the source repo gets new commits, replacing files that have the same name. No file is deleted, also not one removed from the source. |
+
+### What an update replaces with `override: false`
+
+With `enableUpdate: true` and `override: false`, an update looks at every file of the source, after templating:
+
+*   A file that is not in the destination is added.
+*   A file that differs is replaced when it holds what this `Repo` wrote: a commit of this `Repo` put that content there.
+*   Any other file that differs is **kept** as it is: someone changed its content or its mode, another resource or a person wrote it, or the history of the branch was rewritten. The same goes for a file whose place, or the place of its folder, is taken by something else, such as a link. The other files are still updated.
+
+No file is deleted, and files that are not in the source are not touched.
+
+`status.keptFiles` says which files the last update kept: `count` is their number, `files` the paths of the first 20 by name. The field is not there when no file was kept. `Ready` is not affected, and `status.originCommitId` moves on.
+
+```yaml
+status:
+  keptFiles:
+    count: 1
+    files:
+      - deploy/values.yaml
+```
+
+To have a kept file written, remove or rename it in the destination, or set `spec.override` to `true`, which replaces every file of the source that differs. Either takes effect with the next commit of the source.
+
+**How a file is recognised.** Every commit of a `Repo` ends with a line that names it: `Managed by git-provider Repo: {"namespace":"...","name":"..."}`. An update reads these lines in the history of the branch. A squash merge whose message ends with that line counts as a commit of the `Repo`. The line does not name the cluster: two `Repo` objects with the same namespace and name on two clusters count as one, so give them different names, files or branches.
+
+**Files written by older versions.** Commits of 0.19.0 and earlier have no such line and do not say which `Repo` made them. Their files count as not written by this `Repo`: they are kept, and named in the status, once they differ from the source. This includes files with a placeholder in their name, which older versions replaced on each update. Set `override: true` to have them replaced. Each file that is written that way holds the line in its history and is recognised from then on, also with `override: false`; a file that did not differ was not written, and is not.
+
+**A link in the path.** When `toRepo.path` goes through a symbolic link on the branch, new files are added, and a file that is already there counts as not written by this `Repo`.
+
+**The first sync** with `override: false` leaves files that are already there as they are, except one whose source has a placeholder in its name: that one is replaced. It names no file in the status. Files that still differ at the next update are named then.
 
 ## Advanced Configuration
 

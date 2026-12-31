@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path"
 	"strings"
@@ -75,7 +74,7 @@ func updateOwnFiles(cr *localResourcev1alpha1.LocalResource, toRepo *git.Repo, f
 				}
 				continue
 			}
-			content, err := readFile(rendered, file)
+			content, err := copier.ReadFile(rendered, file)
 			if err != nil {
 				return err
 			}
@@ -92,7 +91,7 @@ func updateOwnFiles(cr *localResourcev1alpha1.LocalResource, toRepo *git.Repo, f
 			default:
 				regular := existing.Mode().IsRegular()
 				if regular {
-					current, err := readFile(target, file)
+					current, err := copier.ReadFile(target, file)
 					if err != nil {
 						return err
 					}
@@ -110,35 +109,13 @@ func updateOwnFiles(cr *localResourcev1alpha1.LocalResource, toRepo *git.Repo, f
 					return &foreignFileError{file: strings.TrimPrefix(file, "/"), branch: cr.Spec.ToRepo.Branch}
 				}
 			}
-			if err := writeFile(target, file, content, entry.Mode()); err != nil {
+			if err := copier.WriteFile(target, file, content, entry.Mode()); err != nil {
 				return err
 			}
 		}
 		return nil
 	}
 	return write("/")
-}
-
-func readFile(fs billy.Filesystem, file string) ([]byte, error) {
-	f, err := fs.Open(file)
-	if err != nil {
-		return nil, fmt.Errorf("unable to open %s: %w", file, err)
-	}
-	defer f.Close()
-	return io.ReadAll(f)
-}
-
-// writeFile replaces the content of file, keeping the mode of a file that is there.
-func writeFile(fs billy.Filesystem, file string, content []byte, mode os.FileMode) error {
-	if err := fs.MkdirAll(path.Dir(file), 0o755); err != nil {
-		return fmt.Errorf("unable to create the folder of %s: %w", file, err)
-	}
-	f, err := fs.OpenFile(file, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode.Perm())
-	if err != nil {
-		return fmt.Errorf("unable to open %s: %w", file, err)
-	}
-	_, err = f.Write(content)
-	return errors.Join(err, f.Close())
 }
 
 // refuse sets what a refused update looks like and returns it as the error.

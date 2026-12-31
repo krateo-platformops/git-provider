@@ -251,6 +251,24 @@ func (co *Copier) Copy(override bool) (err error) {
 	return nil
 }
 
+// TargetPath is the folder a copy writes to: the target path with its placeholders filled in. It
+// is known after Copy.
+func (co *Copier) TargetPath() (string, error) {
+	return co.folderName(filepath.Clean(co.originCopyPath), filepath.Clean(co.targetCopyPath))
+}
+
+// folderName is the name that the folder src of the source gets in the target.
+func (co *Copier) folderName(src, dst string) (string, error) {
+	if co.renderFileNames == nil || co.krateoIgnore != nil && co.krateoIgnore.MatchesPath(src) {
+		return dst, nil
+	}
+	name, err := co.renderFileNames(dst)
+	if err != nil {
+		return "", fmt.Errorf("failed to render file names: %w", err)
+	}
+	return name, nil
+}
+
 func (co *Copier) copyDir(src, dst string) (err error) {
 	fromFS, toFS := co.fromFS, co.toFS
 	src = filepath.Clean(src)
@@ -264,13 +282,7 @@ func (co *Copier) copyDir(src, dst string) (err error) {
 		return fmt.Errorf("source is not a directory")
 	}
 
-	doNotRender := false
 	doNotCopy := false
-	if co.krateoIgnore != nil {
-		if co.krateoIgnore.MatchesPath(src) {
-			doNotRender = true
-		}
-	}
 	if co.targetIgnore != nil {
 		relSrc, err := filepath.Rel(co.originCopyPath, src)
 		if err != nil {
@@ -283,11 +295,9 @@ func (co *Copier) copyDir(src, dst string) (err error) {
 	if doNotCopy {
 		return
 	}
-	if !doNotRender && co.renderFileNames != nil {
-		dst, err = co.renderFileNames(dst)
-		if err != nil {
-			return fmt.Errorf("failed to render file names: %w", err)
-		}
+	dst, err = co.folderName(src, dst)
+	if err != nil {
+		return err
 	}
 
 	// Checked right before the write.

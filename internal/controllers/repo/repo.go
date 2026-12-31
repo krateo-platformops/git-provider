@@ -22,6 +22,7 @@ import (
 
 	repov1alpha1 "github.com/krateoplatformops/git-provider/apis/repo/v1alpha1"
 	"github.com/krateoplatformops/git-provider/internal/clients/git"
+	"github.com/krateoplatformops/git-provider/internal/controllers/common/footer"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/option"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/ratelimitkey"
 	"github.com/krateoplatformops/git-provider/internal/controllers/common/refused"
@@ -341,7 +342,7 @@ func (e *external) Create(ctx context.Context, mg resource.Managed) error {
 	}
 	e.log.Info("Creating resource")
 	cr.Status.SetConditions(commonv1.Creating())
-	return e.SyncRepos(ctx, cr, "first commit")
+	return e.SyncRepos(ctx, cr, "first commit", false)
 }
 
 func (e *external) Update(ctx context.Context, mg resource.Managed) error {
@@ -361,7 +362,7 @@ func (e *external) Update(ctx context.Context, mg resource.Managed) error {
 
 	e.log.Info("Updating resource")
 	cr.Status.SetConditions(commonv1.Creating())
-	return e.SyncRepos(ctx, cr, "updated target repo with origin repo")
+	return e.SyncRepos(ctx, cr, "updated target repo with origin repo", !cr.Spec.Override)
 }
 
 func (e *external) Delete(ctx context.Context, mg resource.Managed) error {
@@ -411,7 +412,10 @@ func (e *external) failSync(ctx context.Context, cr *repov1alpha1.Repo, err erro
 	return err
 }
 
-func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitMessage string) error {
+// SyncRepos copies the origin to the target and pushes. updateOwn is an update with override false:
+// the files this Repo wrote are replaced, files that are not there are added, and nothing else is
+// changed.
+func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitMessage string, updateOwn bool) error {
 
 	spec := cr.Spec.DeepCopy()
 
@@ -513,10 +517,6 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 	}
 	opts = append(opts, tplOpts...)
 
-	co, err := copier.NewCopier(fromRepo.FS(), toRepo.FS(), opts...)
-	if err != nil {
-		return e.failSync(ctx, cr, fmt.Errorf("unable to create copier: %w", err))
-	}
 	if override {
 		e.log.Debug("Override is true, overriding all files in target repo")
 		if fromPath == "/" && toPath == "/" {
@@ -524,7 +524,18 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 			e.log.Info("Override is set to true, but originPath and targetPath are both set to '/', this will override also service files and folders like .github, .gitignore, etc. Consider using a different path for originPath or targetPath.")
 		}
 	}
-	if err := co.Copy(override); err != nil {
+	var kept *repov1alpha1.KeptFiles
+	if updateOwn {
+		kept, err = updateOwnFiles(cr, toRepo, fromRepo.FS(), toPath, opts)
+	} else {
+		var co *copier.Copier
+		co, err = copier.NewCopier(fromRepo.FS(), toRepo.FS(), opts...)
+		if err != nil {
+			return e.failSync(ctx, cr, fmt.Errorf("unable to create copier: %w", err))
+		}
+		err = co.Copy(override)
+	}
+	if err != nil {
 		var failed *copier.RenderFailed
 		if errors.As(err, &failed) {
 			cr.Status.TemplatingErrors = templating.StatusErrors(failed.Errors)
@@ -540,7 +551,11 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 		"toPath", toPath)
 	e.rec.Event(cr, plumbingevent.Normal("RepoSyncSuccess", "Reconciling", "Origin and target repo synchronized"))
 
-	toRepoCommitIdObj, err := toRepo.Commit(".", commitMessage, &git.IndexOptions{
+	commitFooter, err := footer.RepoCommitFooter(cr.GetNamespace(), cr.GetName())
+	if err != nil {
+		return e.failSync(ctx, cr, err)
+	}
+	toRepoCommitIdObj, err := toRepo.Commit(".", fmt.Sprintf("%s\n\n%s", commitMessage, commitFooter), &git.IndexOptions{
 		OriginRepo: fromRepo,
 		FromPath:   fromPath,
 		ToPath:     toPath,
@@ -558,6 +573,7 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 		cr.Status.TargetCommitId = toRepoCommitId
 		cr.Status.TargetBranch = toRepo.CurrentBranch()
 		cr.Status.OriginBranch = fromRepo.CurrentBranch()
+		cr.Status.KeptFiles = kept
 
 		if err := e.updateStatusWithRetry(ctx, cr); err != nil {
 			return e.failSync(ctx, cr, fmt.Errorf("unable to update status: %w", err))
@@ -583,6 +599,7 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 	cr.Status.TargetCommitId = toRepoCommitId
 	cr.Status.TargetBranch = toRepo.CurrentBranch()
 	cr.Status.OriginBranch = fromRepo.CurrentBranch()
+	cr.Status.KeptFiles = kept
 	if err := e.updateStatusWithRetry(ctx, cr); err != nil {
 		return e.failSync(ctx, cr, fmt.Errorf("unable to update status: %w", err))
 	}

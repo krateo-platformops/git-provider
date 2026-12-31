@@ -23,6 +23,8 @@ var (
 	ErrGitDir = errors.New("nothing inside .git is copied or written: git keeps its own data there")
 	// ErrOutside: a path of the copy does not stay in the repository.
 	ErrOutside = errors.New("the path leads out of the repository")
+	// ErrLinks: a path of the copy goes through more than maxLinks symbolic links.
+	ErrLinks = errors.New("too many symbolic links")
 )
 
 // WithSourceClone says that the source is a clone: the .git at its root is the clone's own data
@@ -79,7 +81,7 @@ func checkPath(fs billy.Filesystem, path string) error {
 		}
 
 		if links++; links > maxLinks {
-			return errors.New("too many symbolic links")
+			return ErrLinks
 		}
 		target, err := fs.Readlink(current)
 		if err != nil {
