@@ -9,6 +9,7 @@ import (
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -74,6 +75,28 @@ func TestMissingSecretInTheOwnNamespaceIsAFailedRead(t *testing.T) {
 	require.Error(t, err)
 	var refusal *Refusal
 	require.False(t, errors.As(err, &refusal))
+	var missing *Missing
+	require.ErrorAs(t, err, &missing)
+	require.True(t, apierrors.IsNotFound(err))
+	require.Contains(t, err.Error(), `Secret "absent" doesn't exist in namespace "team-a"`)
+
+	// A Secret of that name in another namespace makes no difference, and is not mentioned.
+	other, _ := counted(t, &corev1.Secret{ObjectMeta: metav1.ObjectMeta{Name: "absent", Namespace: "team-b"}})
+	_, otherErr := Secret(context.Background(), other, own, secretRef("", "absent"))
+	require.EqualError(t, otherErr, err.Error())
+}
+
+// CONTROL: a read that fails for another reason is not a missing Secret.
+func TestSecretThatCannotBeReadIsNotMissing(t *testing.T) {
+	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(context.Context, client.WithWatch, client.ObjectKey, client.Object, ...client.GetOption) error {
+			return errors.New("the API server does not answer")
+		},
+	}).Build()
+	_, err := Secret(context.Background(), kube, own, secretRef("", "creds"))
+	require.ErrorContains(t, err, "does not answer")
+	var missing *Missing
+	require.False(t, errors.As(err, &missing))
 }
 
 func TestConfigMapIsReadFromTheOwnNamespaceOnly(t *testing.T) {

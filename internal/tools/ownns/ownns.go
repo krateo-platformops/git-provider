@@ -13,6 +13,7 @@ import (
 
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -28,6 +29,23 @@ func refusal(kind, name, own string) error {
 		"%s %q can't be used from namespace %q: it doesn't exist there, or it is in another namespace. "+
 			"Put the %s into namespace %q and name that namespace in the reference.",
 		kind, name, own, kind, own)}
+}
+
+// Missing is a Secret that does not exist in the own namespace. Only that namespace was looked at,
+// so the text says nothing about any other one.
+type Missing struct {
+	msg string
+	err error
+}
+
+func (m *Missing) Error() string { return m.msg }
+
+func (m *Missing) Unwrap() error { return m.err }
+
+func missingSecret(name, own string, err error) error {
+	return &Missing{err: err, msg: fmt.Sprintf(
+		"Secret %q doesn't exist in namespace %q, and only Secrets of that namespace are used. "+
+			"Create it there, or name another one in the reference.", name, own)}
 }
 
 // Check validates the namespace of a reference to a Secret or a ConfigMap, without reading it. The
@@ -62,7 +80,7 @@ type SecretValue struct {
 }
 
 // Secret reads the key ref names from the Secret of the same name in the own namespace. The
-// namespace is checked first: a refused reference is not read.
+// namespace is checked first: a refused reference is not read. A Secret that is not there is a *Missing.
 func Secret(ctx context.Context, kube client.Reader, own string, ref *commonv1.SecretKeySelector) (*SecretValue, error) {
 	if ref == nil {
 		return nil, fmt.Errorf("no credentials secret referenced")
@@ -71,7 +89,11 @@ func Secret(ctx context.Context, kube client.Reader, own string, ref *commonv1.S
 		return nil, err
 	}
 	s := &corev1.Secret{}
-	if err := kube.Get(ctx, types.NamespacedName{Namespace: own, Name: ref.Name}, s); err != nil {
+	err := kube.Get(ctx, types.NamespacedName{Namespace: own, Name: ref.Name}, s)
+	if apierrors.IsNotFound(err) {
+		return nil, missingSecret(ref.Name, own, err)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("cannot get %s secret: %w", ref.Name, err)
 	}
 	return &SecretValue{Value: string(s.Data[ref.Key]), Name: s.Name, Annotations: s.Annotations}, nil
