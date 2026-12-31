@@ -45,7 +45,9 @@ func startError(field, path string, err error) error {
 }
 
 // checkPath reports whether path may be written in fs. Its errors name no path: a path can hold a
-// value from the templating, so the caller names what the resource or the source calls it.
+// value from the templating, so the caller decides what to name. A copy names what the resource or
+// the source calls it. An update that leaves files of others as they are names the rendered path,
+// which is in the target repository in plain text as well; its values never come from a Secret.
 func checkPath(fs billy.Filesystem, path string) error {
 	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
 	var walked []string

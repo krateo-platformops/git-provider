@@ -101,7 +101,7 @@ With `enableUpdate: true` and `override: false`, an update looks at every file o
 
 No file is deleted, and files that are not in the source are not touched.
 
-`status.keptFiles` says which files the last update kept: `count` is their number, `files` the paths of the first 20 by name. The field is not there when no file was kept. `Ready` is not affected, and `status.originCommitId` moves on.
+`status.keptFiles` says which files the last update kept: `count` is their number, `files` the paths of the first 20 by name. The paths are shown with their placeholders filled in, so put no confidential value in a file name. The field is not there when no file was kept. `Ready` is not affected, and `status.originCommitId` moves on.
 
 ```yaml
 status:
@@ -113,7 +113,7 @@ status:
 
 To have a kept file written, remove or rename it in the destination, or set `spec.override` to `true`, which replaces every file of the source that differs. Either takes effect with the next commit of the source.
 
-**How a file is recognised.** Every commit of a `Repo` ends with a line that names it: `Managed by git-provider Repo: {"namespace":"...","name":"..."}`. An update reads these lines in the history of the branch. A squash merge whose message ends with that line counts as a commit of the `Repo`. The line does not name the cluster: two `Repo` objects with the same namespace and name on two clusters count as one, so give them different names, files or branches.
+**How a file is recognised.** Every commit of a `Repo` ends with a line that names it: `Managed by git-provider Repo: {"namespace":"...","name":"..."}`. An update reads these lines in the history of the branch. A squash merge whose message ends with that line counts as a commit of the `Repo`, and so does a commit of the `Repo` that someone amends: their change is then replaced by the next update. The line does not name the cluster: two `Repo` objects with the same namespace and name on two clusters count as one, so give them different names, files or branches.
 
 **Files written by older versions.** Commits of 0.19.0 and earlier have no such line and do not say which `Repo` made them. Their files count as not written by this `Repo`: they are kept, and named in the status, once they differ from the source. This includes files with a placeholder in their name, which older versions replaced on each update. Set `override: true` to have them replaced. Each file that is written that way holds the line in its history and is recognised from then on, also with `override: false`; a file that did not differ was not written, and is not.
 

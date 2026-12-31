@@ -88,6 +88,8 @@ func updateOwnFiles(cr *repov1alpha1.Repo, toRepo *git.Repo, from billy.Filesyst
 				kept = append(kept, file)
 			case existing == nil:
 				write = append(write, file)
+			case existing.Size() != entry.Size():
+				differ = append(differ, file)
 			default:
 				same, err := sameContent(rendered, target, file)
 				if err != nil {
