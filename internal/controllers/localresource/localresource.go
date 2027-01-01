@@ -293,6 +293,12 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 	// recordedCommit is the commit this resource last wrote, as its status records it. Whether it
 	// is still on the target branch is read from the same walk of the history as the footers.
 	recordedCommit := cr.Status.TargetCommitId
+	if recordedCommit == "" {
+		// The status is gone, as after a restore, or its write was lost after the push. The external
+		// name, which the runtime keeps in an annotation, is then the commit of the first sync.
+		recordedCommit = meta.GetExternalName(cr)
+		cr.Status.TargetCommitId = recordedCommit
+	}
 	if recordedCommit != "" {
 		meta.SetExternalName(cr, recordedCommit)
 	}
@@ -348,13 +354,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		(currentSpecHash == "" || currentSpecHash != cr.Status.SyncedSpecHash) {
 		log.Debug("Target LocalResource spec is not up-to-date", "commitId", cr.Status.TargetCommitId, "branch", cr.Status.TargetBranch)
 		// An earlier commit of this LocalResource is on the branch, so the target holds an older
-		// version of it: Available. ResourceUpToDate=false carries the drift. Update commits the current
-		// spec, unless spec.syncEnabled is false or the management policy blocks updates; the
-		// file then stays as it is, and so does Available.
+		// version of it: Available. ResourceUpToDate=false carries the drift, and Update commits the
+		// current spec. While spec.syncEnabled is false or the management policy blocks updates,
+		// Update would do nothing, so it is not asked for: the runtime would report an update on
+		// every pass. The file then stays as it is, and so does Available.
+		why, _ := whyNotRewritten(cr)
 		cr.Status.SetConditions(commonv1.Available())
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
-			ResourceUpToDate: false,
+			ResourceUpToDate: why != "",
 		}, nil
 	} else if !hash.IsZero() && hasGitProviderPreviuslyCommitted {
 		meta.SetExternalName(cr, hash.String())
@@ -851,7 +859,17 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 //
 // Observed four times on one cluster, always on the LATER indices of a multi-file publish — the
 // ones whose pushes land inside the contention window created by their own siblings.
+//
+// The write replaces cr with the object of the server, which has no external name yet, so the name
+// is set again afterwards, as for a Repo: the runtime then keeps it with the outcome of the create,
+// and a resource that loses its status is still known to be synced.
 func (e *external) updateStatusWithRetry(ctx context.Context, cr *localResourcev1alpha1.LocalResource) error {
+	pushed := meta.GetExternalName(cr)
+	defer func() {
+		if pushed != "" {
+			meta.SetExternalName(cr, pushed)
+		}
+	}()
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
 		err := e.kube.Status().Update(ctx, cr)
 		if err == nil || !apierrors.IsConflict(err) {
