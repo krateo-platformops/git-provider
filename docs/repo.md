@@ -154,13 +154,17 @@ spec:
   insecure: true
 ```
 
-### Excluding Files (.krateoignore)
-You can prevent specific files or directories from being copied from the source repository by defining a "krateo ignore" file (which uses the exact same syntax as `.gitignore`).
-Specify the path to this file within the source repository using `krateoIgnorePath`. If not set, it defaults to looking for a file at `/` (the root).
+### Files copied without templating (.krateoignore)
+A file named `.krateoignore` in the source repository lists the files and folders whose content and names are copied as they are, without filling in placeholders. Use it for files that contain `{{ }}` of their own, such as Helm templates. It uses the syntax of `.gitignore`, and its patterns start at the root of the source repository, wherever the file is.
+
+> [!IMPORTANT]
+> A listed file is still copied. To leave files out, keep them outside `fromRepo.path`.
+
+`krateoIgnorePath` is the **folder** that holds the file, not the file itself. The default is `/`, the root of the source repository. For a file at `config/.krateoignore`:
 ```yaml
 spec:
   fromRepo:
-    krateoIgnorePath: .krateoignore
+    krateoIgnorePath: /config
 ```
 
 ## Examples
