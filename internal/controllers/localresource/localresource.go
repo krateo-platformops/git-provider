@@ -354,13 +354,15 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		(currentSpecHash == "" || currentSpecHash != cr.Status.SyncedSpecHash) {
 		log.Debug("Target LocalResource spec is not up-to-date", "commitId", cr.Status.TargetCommitId, "branch", cr.Status.TargetBranch)
 		// An earlier commit of this LocalResource is on the branch, so the target holds an older
-		// version of it: Available. ResourceUpToDate=false carries the drift. Update commits the current
-		// spec, unless spec.syncEnabled is false or the management policy blocks updates; the
-		// file then stays as it is, and so does Available.
+		// version of it: Available. ResourceUpToDate=false carries the drift, and Update commits the
+		// current spec. While spec.syncEnabled is false or the management policy blocks updates,
+		// Update would do nothing, so it is not asked for: the runtime would report an update on
+		// every pass. The file then stays as it is, and so does Available.
+		why, _ := whyNotRewritten(cr)
 		cr.Status.SetConditions(commonv1.Available())
 		return reconciler.ExternalObservation{
 			ResourceExists:   true,
-			ResourceUpToDate: false,
+			ResourceUpToDate: why != "",
 		}, nil
 	} else if !hash.IsZero() && hasGitProviderPreviuslyCommitted {
 		meta.SetExternalName(cr, hash.String())

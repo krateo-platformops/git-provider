@@ -77,9 +77,20 @@ func TestObserveSetsReady(t *testing.T) {
 			wantObservation: absent,
 			wantReady:       commonv1.ReasonUnavailable,
 		},
-		// The branch holds a commit for an earlier spec of this LocalResource. Update would
-		// commit the current one, but it does nothing while syncEnabled is false; Ready must
-		// still be set.
+		// The branch holds a commit for an earlier spec of this LocalResource. Update commits the
+		// current one.
+		"DriftedWithSyncEnabled": {
+			setup: func(t *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
+				earlier := cr.DeepCopy()
+				older := "kind: ConfigMap # earlier"
+				earlier.Spec.FromResource.FromString = &older
+				cr.Status.TargetCommitId = commitFor(t, target, earlier)
+				cr.Spec.SyncEnabled = true
+			},
+			wantObservation: drifted,
+			wantReady:       commonv1.ReasonAvailable,
+		},
+		// The same while syncEnabled is false: Update would do nothing, so it is not asked for.
 		"DriftedWithSyncDisabled": {
 			setup: func(t *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
 				earlier := cr.DeepCopy()
@@ -88,7 +99,7 @@ func TestObserveSetsReady(t *testing.T) {
 				cr.Status.TargetCommitId = commitFor(t, target, earlier)
 				cr.Spec.SyncEnabled = false
 			},
-			wantObservation: drifted,
+			wantObservation: current,
 			wantReady:       commonv1.ReasonAvailable,
 		},
 		"UpToDate": {

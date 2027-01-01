@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/krateo-platformops/plumbing/conditions"
+	plumbingevent "github.com/krateo-platformops/plumbing/kubeutil/event"
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
 	"github.com/krateo-platformops/provider-runtime/pkg/meta"
@@ -50,6 +51,8 @@ type lifecycle struct {
 	req    reconcile.Request
 	// secretGets counts the reads of a Secret from the cluster.
 	secretGets *atomic.Int32
+	// events are those of the runtime, not those the controller sends itself.
+	events chan string
 }
 
 // lifecycleOptions change what newLifecycle builds: the LocalResource, and the cluster it reads
@@ -112,6 +115,7 @@ func newLifecycleWith(t *testing.T, syncEnabled bool, opts lifecycleOptions) *li
 				return c.Get(ctx, key, obj, o...)
 			},
 		}).Build()
+	runtimeEvents := events.NewFakeRecorder(1000)
 	r := reconciler.NewReconciler(&resourcefake.Manager{Client: kube, Scheme: scheme},
 		resource.ManagedKind(localresourcev1alpha1.LocalResourceGroupVersionKind),
 		reconciler.WithExternalConnecter(&connector{
@@ -121,9 +125,10 @@ func newLifecycleWith(t *testing.T, syncEnabled bool, opts lifecycleOptions) *li
 			homeDir:  t.TempDir(),
 			dynamic:  opts.dynamic,
 		}),
+		reconciler.WithRecorder(plumbingevent.NewAPIRecorder(runtimeEvents)),
 		reconciler.WithTimeout(60*time.Second),
 	)
-	return &lifecycle{t: t, target: target, srv: srv, r: r, kube: kube, secretGets: gets,
+	return &lifecycle{t: t, target: target, srv: srv, r: r, kube: kube, secretGets: gets, events: runtimeEvents.Events,
 		req: reconcile.Request{NamespacedName: types.NamespacedName{Name: cr.Name, Namespace: cr.Namespace}}}
 }
 
