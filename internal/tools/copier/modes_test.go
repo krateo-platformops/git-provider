@@ -50,7 +50,7 @@ func TestCopyGivesANewFileTheModeOfTheSource(t *testing.T) {
 				from, to := memfs.New(), target(t)
 				writeMode(t, from, "/run.sh", 0o755)
 				writeMode(t, from, "/app.yaml", 0o644)
-				writeMode(t, from, "/{{ team }}.sh", 0o755)
+				writeMode(t, from, "/{% .team %}.sh", 0o755)
 
 				copyWithModes(t, from, to, override,
 					WithGoTemplate([]template.TemplateValue{{Key: "team", Value: "blue"}}))
