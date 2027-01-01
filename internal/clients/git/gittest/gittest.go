@@ -122,6 +122,7 @@ type Server struct {
 	mu       sync.Mutex
 	refused  map[Step]refusal
 	hung     map[Step]bool
+	before   map[Step]func()
 	headers  map[string]string
 	requests int
 	// release frees the handlers Hang is holding, so the server can shut down even when a client
@@ -169,16 +170,21 @@ func newServer(t testing.TB, repo *Repo) (*Server, http.Handler) {
 		Env:        []string{"GIT_PROJECT_ROOT=" + filepath.Dir(repo.URL), "GIT_HTTP_EXPORT_ALL=1", "REMOTE_USER=gittest"},
 		InheritEnv: []string{"PATH", "HOME"},
 	}
-	s := &Server{refused: map[Step]refusal{}, hung: map[Step]bool{}, headers: map[string]string{}, release: make(chan struct{})}
+	s := &Server{refused: map[Step]refusal{}, hung: map[Step]bool{}, before: map[Step]func(){}, headers: map[string]string{}, release: make(chan struct{})}
 	return s, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		s.requests++
 		ref, refused := s.refused[stepOf(r)]
 		hung := s.hung[stepOf(r)]
+		before := s.before[stepOf(r)]
+		delete(s.before, stepOf(r))
 		for k, v := range s.headers {
 			w.Header().Set(k, v)
 		}
 		s.mu.Unlock()
+		if before != nil {
+			before()
+		}
 		if hung {
 			select {
 			case <-r.Context().Done():
@@ -213,6 +219,14 @@ func (s *Server) Hang(steps ...Step) {
 	for _, step := range steps {
 		s.hung[step] = true
 	}
+}
+
+// Before runs f once, when the next request of step arrives and before it is answered: what another
+// writer does between two requests of a client.
+func (s *Server) Before(step Step, f func()) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.before[step] = f
 }
 
 // Annotate adds header to every response.

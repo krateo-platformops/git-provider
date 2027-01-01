@@ -79,7 +79,7 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 *   **`true`:** The provider continuously monitors the source repository. When newer commits are retrieved from the `fromRepo`, the provider performs updates on the repository specified in `toRepo`, re-applying templates and pushing the changes.
 
 **When the pushed commit is gone from the target.** If the target repository is recreated or its branch history is rewritten, the commit this `Repo` recorded in `status.targetCommitId` no longer exists there.
-*   With `enableUpdate: true` the provider pushes again. Until it has, `Ready` is `False` with reason `Unavailable` (the provider expects to clear it itself).
+*   With `enableUpdate: true` the provider pushes again. Until it has, `Ready` is `False` with reason `Unavailable` (the provider expects to clear it itself). A branch that was deleted is created again, also after a merged pull request. When there is nothing to commit on it, because `cloneFromBranch` already holds the files, it is created at the head of `cloneFromBranch`, and that commit is recorded.
 *   With `enableUpdate: false` the provider does not push, because that is a decision for a person. `Ready` is `False` with reason `BlockedUntilSpecChange` and `Synced` is `False` with reason `ReconcileError`; both messages say what happened and the two ways out: set `enableUpdate: true`, or recreate the resource to pin the current history. Nothing but a change to the `Repo`'s own spec clears it, so tools that wait for `Ready` can treat this reason as a failure instead of waiting.
 
 ### `override`
@@ -151,7 +151,7 @@ The `authMethod` field dictates how the provider authenticates with the remote G
 
 ### Branch Creation & Orphan Branches
 When pushing to the destination repository (`toRepo`), if the target `branch` does not exist, the provider will create it. The behavior is controlled by the `cloneFromBranch` field:
-*   **If `cloneFromBranch` is set:** The new branch will be derived from the specified parent branch (e.g., `main`).
+*   **If `cloneFromBranch` is set:** The new branch will be derived from the specified parent branch (e.g., `main`). When there is nothing to commit on it, because the parent branch already has the files or they are kept, the new branch is created at the head of the parent branch, without a commit of its own.
 *   **If `cloneFromBranch` is omitted:** The provider creates an **orphan branch** (a completely empty branch with no commit history).
 
 ### Azure DevOps Compatibility

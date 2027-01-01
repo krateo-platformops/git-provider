@@ -1010,6 +1010,21 @@ func (s *Repo) Push(ctx context.Context, downstream, branch string, insecure boo
 	return nil
 }
 
+// PushNewBranch pushes the current branch when Clone made it, for a sync that has nothing to commit
+// on it. It reports whether that created the branch on the remote: a branch the remote already had
+// is not pushed, and one that another writer made at the same commit meanwhile needs no push. One
+// that holds other commits by now is an error, as it is for Push.
+func (s *Repo) PushNewBranch(ctx context.Context, downstream string, insecure bool) (bool, error) {
+	if !s.IsNewBranch() {
+		return false, nil
+	}
+	err := s.Push(ctx, downstream, s.CurrentBranch(), insecure)
+	if errors.Is(err, NoErrAlreadyUpToDate) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 func Pull(ctx context.Context, s *Repo, insecure bool) error {
 	release, err := lockTransport(s.cookie, false)
 	if err != nil {
