@@ -264,7 +264,7 @@ func getLatestCommitRemote(ctx context.Context, opts ListOptions) (*string, erro
 		tmpDir: tmpDir,
 	}
 
-	res.repo, err = git.Init(res.storer, res.fs)
+	res.repo, err = git.Init(res.storer, goGitFiles(res.fs))
 	if err != nil {
 		return nil, err
 	}
@@ -355,7 +355,7 @@ func IsInGitCommitHistory(ctx context.Context, opts ListOptions, hash string) (b
 		}
 	}
 
-	res.repo, err = git.CloneContext(ctx, res.storer, res.fs, &cloneOpts)
+	res.repo, err = git.CloneContext(ctx, res.storer, goGitFiles(res.fs), &cloneOpts)
 	if err != nil {
 		if strings.Contains(err.Error(), "couldn't find remote ref") {
 			log.Warn("Branch not found in remote repository", "branch", opts.Branch, "url", opts.URL)
@@ -469,7 +469,7 @@ func walkHistory(ctx context.Context, opts ListOptions, f func(commit *object.Co
 		}
 	}
 
-	res.repo, err = git.CloneContext(ctx, res.storer, res.fs, &cloneOpts)
+	res.repo, err = git.CloneContext(ctx, res.storer, goGitFiles(res.fs), &cloneOpts)
 	if err != nil {
 		if strings.Contains(err.Error(), "couldn't find remote ref") {
 			log.Warn("Branch not found in remote repository", "branch", opts.Branch, "url", opts.URL)
@@ -631,7 +631,7 @@ func Clone(ctx context.Context, opts CloneOptions) (*Repo, error) {
 		}
 		res.isNewBranch = ptr.To(true)
 	}
-	res.repo, err = git.CloneContext(ctx, res.storer, res.fs, &cloneOpts)
+	res.repo, err = git.CloneContext(ctx, res.storer, goGitFiles(res.fs), &cloneOpts)
 	if err != nil {
 		return nil, fmt.Errorf("failed to clone repository: %w", normalizeEmptyReasonError(err))
 	}
@@ -659,6 +659,7 @@ func (s *Repo) Exists(path string) (bool, error) {
 	return true, nil
 }
 
+// FS returns the files of the clone. go-git has its own view of them, see goGitFiles.
 func (s *Repo) FS() billy.Filesystem {
 	return s.fs
 }
