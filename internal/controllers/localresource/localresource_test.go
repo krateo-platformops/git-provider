@@ -346,13 +346,6 @@ func TestMain(m *testing.M) {
 		envfuncs.TeardownCRDs(crdPath, "git.krateo.io_localresources.yaml"),
 		envfuncs.DestroyCluster(clusterName),
 		func(ctx context.Context, c *envconf.Config) (context.Context, error) {
-			if v := ctx.Value(stopKey{}); v != nil {
-				if stop, ok := v.(context.CancelFunc); ok {
-					fmt.Println("Stopping controller manager at ", time.Now().String())
-					stop() // stops mgr.Start and the background goroutine
-				}
-			}
-
 			_, err := cli.ContainerStop(ctx, containerId, client.ContainerStopOptions{})
 			if err != nil {
 				panic(err)
@@ -367,8 +360,6 @@ func TestMain(m *testing.M) {
 
 	os.Exit(testenv.Run(m))
 }
-
-type stopKey struct{} // key for storing stop func in ctx
 
 func TestController(t *testing.T) {
 	os.Setenv("DEBUG", "TRUE")
@@ -416,7 +407,7 @@ func TestController(t *testing.T) {
 			log.Info("Cannot setup controllers", "error", err)
 			os.Exit(1)
 		}
-		if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
+		if err := mgr.Start(ctx); err != nil {
 			log.Info("Cannot start controller manager", "error", err)
 			os.Exit(1)
 		}
@@ -424,6 +415,9 @@ func TestController(t *testing.T) {
 	}
 
 	var r *resources.Resources
+	// stopManager ends the manager and waits for it: the tests after this one change settings that
+	// a reconcile reads.
+	var stopManager func()
 
 	f := features.New("Setup").
 		Setup(func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
@@ -444,15 +438,25 @@ func TestController(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			stopped := make(chan struct{})
 			go func() {
+				defer close(stopped)
 				_, err := setupController(stopCtx, cfg)
 				if err != nil {
 					fmt.Printf("Error starting controller manager: %v\n", err)
 				}
 			}()
 
-			// store cancel func in returned context so callers can stop the manager
-			ctx = context.WithValue(ctx, stopKey{}, stop)
+			stopManager = func() {
+				stop()
+				<-stopped
+			}
+			return ctx
+		}).
+		Teardown(func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
+			if stopManager != nil {
+				stopManager()
+			}
 			return ctx
 		}).
 		Assess("Test Create", func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {

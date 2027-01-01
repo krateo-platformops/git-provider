@@ -243,7 +243,9 @@ func waitForGitea(ctx context.Context) error {
 	return fmt.Errorf("gitea not ready")
 }
 
-func setupController(ctx context.Context, cfg *envconf.Config) (context.Context, error) {
+// setupController starts the controller. stop ends it and waits for it: the tests after this one
+// change settings that a reconcile reads.
+func setupController(cfg *envconf.Config) (stop func(), err error) {
 	lh := logger.NewHandler(true, os.Stderr)
 
 	logrlog := logr.FromSlogHandler(slog.New(lh).Handler())
@@ -257,7 +259,7 @@ func setupController(ctx context.Context, cfg *envconf.Config) (context.Context,
 		},
 	})
 	if err != nil {
-		return ctx, err
+		return nil, err
 	}
 
 	o := controller.Options{
@@ -279,15 +281,21 @@ func setupController(ctx context.Context, cfg *envconf.Config) (context.Context,
 			HomeDir:           tmpdir,
 		},
 	}); err != nil {
-		return ctx, err
+		return nil, err
 	}
 
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
 	go func() {
+		defer close(stopped)
 		if err := mgr.Start(ctx); err != nil {
 			panic(err)
 		}
 	}()
-	return ctx, nil
+	return func() {
+		cancel()
+		<-stopped
+	}, nil
 }
 
 func newInsecureHTTPClient() *http.Client {
@@ -1018,12 +1026,12 @@ func TestController(t *testing.T) {
 		},
 	}
 
+	var stopManager func()
+
 	f := features.New("RepoControllerFeatures").
 		Setup(func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
-			mgrCtx, mgrCancel := context.WithCancel(context.Background())
-			ctx = context.WithValue(ctx, "mgrCancel", mgrCancel)
-
-			_, err := setupController(mgrCtx, cfg)
+			var err error
+			stopManager, err = setupController(cfg)
 			require.NoError(t, err)
 
 			r, err := resources.New(cfg.Client().RESTConfig())
@@ -1048,9 +1056,8 @@ func TestController(t *testing.T) {
 			return ctx
 		}).
 		Teardown(func(ctx context.Context, t *testing.T, cfg *envconf.Config) context.Context {
-			if cancel, ok := ctx.Value("mgrCancel").(context.CancelFunc); ok {
-				cancel()
-				time.Sleep(1 * time.Second) // Give manager time to stop
+			if stopManager != nil {
+				stopManager()
 			}
 			return ctx
 		})
