@@ -512,6 +512,7 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 		copier.WithOriginCopyPath(fromPath),
 		copier.WithTargetCopyPath(toPath),
 		copier.WithSourceClone(),
+		copier.WithSourceModes(),
 		copier.WithIgnorePath(spec.FromRepo.KrateoIgnorePath),
 	}
 

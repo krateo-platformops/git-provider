@@ -91,12 +91,21 @@ The behavior of how the `Repo` CR interacts with the destination repository over
 | `true` | `false` | **Continuous Sync Add/Update:** Re-syncs whenever the source repo gets new commits, adding new files and replacing the files that hold what this resource wrote. Leaves other files in the destination directory intact. |
 | `true` | `true` | **Continuous Sync Replace:** Re-syncs whenever the source repo gets new commits, replacing files that have the same name. No file is deleted, also not one removed from the source. |
 
+### File modes
+
+A repository records one thing about the mode of a file: whether it is executable (`100755`) or not (`100644`). A file that a `Repo` adds has the mode of the source file, also when its name or content is templated. Symbolic links of the source are not copied.
+
+*   With `override: true`, a file that is written gets the mode of the source file, also when only the mode differs. A mode that was set by hand in the destination is replaced.
+*   With `override: false`, the mode of a file that is there changes only when an update replaces the file, as described [below](#what-an-update-replaces-with-override-false).
+
+**Files written by older versions.** Earlier versions added every file as not executable. Such a file is corrected at the next update, which takes `enableUpdate: true` and a new commit of the source: upgrading alone changes nothing. With `override: false` it is corrected when it is this `Repo`'s own; otherwise it is kept and named in `status.keptFiles`, as files committed by 0.19.0 and earlier are. With `enableUpdate: false` nothing is written again.
+
 ### What an update replaces with `override: false`
 
 With `enableUpdate: true` and `override: false`, an update looks at every file of the source, after templating:
 
 *   A file that is not in the destination is added.
-*   A file that differs is replaced when it holds what this `Repo` wrote: a commit of this `Repo` put that content there.
+*   A file that differs in content or in [mode](#file-modes) is replaced when it holds what this `Repo` wrote: a commit of this `Repo` put that content and that mode there.
 *   Any other file that differs is **kept** as it is: someone changed its content or its mode, another resource or a person wrote it, or the history of the branch was rewritten. The same goes for a file whose place, or the place of its folder, is taken by something else, such as a link. The other files are still updated.
 
 No file is deleted, and files that are not in the source are not touched.

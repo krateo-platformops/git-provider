@@ -46,7 +46,7 @@ type RepoOpts struct {
 }
 
 type FromRepoOpts struct {
-	// KrateoIgnorePath: path to the krateo ignore file, if not set the default is `/`, the root of the repository
+	// KrateoIgnorePath: path to the folder that holds the `.krateoignore` file, if not set the default is `/`, the root of the repository
 	// +kubebuilder:default:="/"
 	// +optional
 	KrateoIgnorePath string `json:"krateoIgnorePath,omitempty"`

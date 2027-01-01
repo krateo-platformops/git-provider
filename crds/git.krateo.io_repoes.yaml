@@ -115,8 +115,9 @@ spec:
                     type: string
                   krateoIgnorePath:
                     default: /
-                    description: 'KrateoIgnorePath: path to the krateo ignore file,
-                      if not set the default is `/`, the root of the repository'
+                    description: 'KrateoIgnorePath: path to the folder that holds
+                      the `.krateoignore` file, if not set the default is `/`, the
+                      root of the repository'
                     type: string
                   path:
                     default: /
