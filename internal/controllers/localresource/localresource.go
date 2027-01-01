@@ -370,6 +370,20 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		log.Debug("Target LocalResource already holds the current source", "branch", cr.Status.TargetBranch)
 	} else {
 		log.Debug("No previous commit from git-provider found for this LocalResource", "hash", hash.String(), "hasGitProviderPreviuslyCommitted", hasGitProviderPreviuslyCommitted)
+		changed, err := e.sourceChangedSinceSync(ctx, cr)
+		if err != nil {
+			// Not known, so neither a change to write nor an up-to-date target.
+			return reconciler.ExternalObservation{}, fmt.Errorf("unable to tell whether the source changed: %w", err)
+		}
+		if changed {
+			log.Debug("The source changed since the last sync", "branch", cr.Status.TargetBranch)
+			// As for an older commit of this resource above: the last sync left the target as it is.
+			cr.Status.SetConditions(commonv1.Available())
+			return reconciler.ExternalObservation{
+				ResourceExists:   true,
+				ResourceUpToDate: false,
+			}, nil
+		}
 	}
 
 	if meta.GetExternalName(cr) == "" {
@@ -388,6 +402,34 @@ func (e *external) Observe(ctx context.Context, mg resource.Managed) (reconciler
 		ResourceExists:   true,
 		ResourceUpToDate: true,
 	}, nil
+}
+
+// sourceChangedSinceSync reports whether the source differs from the one of the last sync, for a
+// resource that no commit on the branch names because that sync had nothing to commit. It clears a
+// recorded refusal when the source is back at the one of the last sync.
+//
+// A status that does not say what the last sync had, as those of older versions, is not a change:
+// the source as it is now is recorded as the starting point, and the next change is noticed.
+//
+// It is false, and the source is not read, when nothing was synced yet, when Update would write
+// nothing anyway, and when the resource is being deleted.
+func (e *external) sourceChangedSinceSync(ctx context.Context, cr *localResourcev1alpha1.LocalResource) (bool, error) {
+	why, _ := whyNotRewritten(cr)
+	if why != "" || meta.WasDeleted(cr) || meta.GetExternalName(cr) == "" {
+		return false, nil
+	}
+	current, err := footer.CalculateLocalResourceSpecHash(ctx, cr, e.refs)
+	if err != nil {
+		return false, err
+	}
+	if cr.Status.SyncedSpecHash == "" {
+		cr.Status.SyncedSpecHash = current
+	}
+	if current != cr.Status.SyncedSpecHash {
+		return true, nil
+	}
+	cr.Status.Refused = nil
+	return false, nil
 }
 
 // checkFromRef validates the fromRef, if there is one, before anything is read. The error is a
@@ -624,6 +666,18 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		toPath = "/"
 	}
 
+	// Before the source is read for its content: a fromRef that changes in between is then written
+	// with the hash of the version before, and the next Observe asks for one more update. The other
+	// way round the older content would count as the new one.
+	commitFooter, err := footer.LocalResourceCommitFooter(ctx, cr, e.refs)
+	if err != nil {
+		return fmt.Errorf("unable to compute LocalResource commit footer: %w", err)
+	}
+	_, _, specHash, err := footer.ParseLocalResourceCommitFooter(commitFooter)
+	if err != nil {
+		return fmt.Errorf("unable to read LocalResource commit footer: %w", err)
+	}
+
 	filename := spec.FromResource.FileName
 	if spec.FromResource.FromYaml != nil {
 		filename, err = fromLocal.WriteK8sResource(filename, *spec.FromResource.FromYaml)
@@ -671,15 +725,6 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		return err
 	}
 	opts = append(opts, tplOpts...)
-
-	commitFooter, err := footer.LocalResourceCommitFooter(ctx, cr, e.refs)
-	if err != nil {
-		return fmt.Errorf("unable to compute LocalResource commit footer: %w", err)
-	}
-	_, _, specHash, err := footer.ParseLocalResourceCommitFooter(commitFooter)
-	if err != nil {
-		return fmt.Errorf("unable to read LocalResource commit footer: %w", err)
-	}
 
 	if updateOwn {
 		err = updateOwnFiles(cr, toRepo, fromLocal, toPath, opts)

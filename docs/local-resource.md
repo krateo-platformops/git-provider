@@ -235,9 +235,13 @@ A commit names the namespace and the name of the `LocalResource`, not the cluste
 
 **A link in the path.** When a folder of the path is a symbolic link on the branch, a file that is already there counts as not written by this resource.
 
-**A file that is there before the first commit** is not overwritten by the first sync with `override: false`, and the resource reports `Available`. Later changes of the source are not written to it either.
+**A file that is there before the first commit** is not overwritten by the first sync with `override: false`, and the resource reports `Available`. When the source changes later, the update is refused as above, unless the file already holds the new content.
 
-A change of the source that leaves the file as it is commits nothing. The resource stays `Available`, and `status.syncedSpecHash` records that the source was taken into account.
+With `syncEnabled: true`, such a resource compares the source with the one of the last sync, which `status.syncedSpecHash` identifies. When that field is empty, as on resources of 0.19.0 and earlier, the provider records the source as it is now and writes nothing. A change made before that stays unnoticed until the source, or the source fields of the spec, change again.
+
+**A `fromRef` counts as changed with every new version of the referenced object**, also when only a label or its status changed. When the file then stays the same, nothing is committed. When the file holds content that this resource did not write, the update is refused, although the content of the source may be the same as before.
+
+A change of the source that leaves the file as it is commits nothing. The resource stays `Available`, and `status.syncedSpecHash` records that the source was taken into account. While a `fromRef` cannot be read, a resource without a commit of its own reports that it cannot tell whether the source changed, and writes nothing.
 
 ## Advanced Configuration
 
