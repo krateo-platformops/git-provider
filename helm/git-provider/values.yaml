@@ -82,6 +82,12 @@ credentials:
   # Secret used by a Repo or a LocalResource has the annotation.
   requireServerHost: false
 
+fromRef:
+  # Kinds that a LocalResource may copy with fromRef, besides ConfigMaps: namespaced kinds only, no Secrets.
+  # Whoever may create a LocalResource can publish every object of a listed kind in its namespace.
+  # Example: [{apiGroup: apps, resource: deployments}]; leave apiGroup empty for the core group.
+  resources: []
+
 env:
   GIT_PROVIDER_DEBUG: "false"
   GIT_PROVIDER_POLL_INTERVAL: "3m"

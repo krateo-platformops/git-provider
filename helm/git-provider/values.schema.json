@@ -192,6 +192,35 @@
         }
       }
     },
+    "fromRef": {
+      "type": "object",
+      "title": "fromRef",
+      "additionalProperties": false,
+      "properties": {
+        "resources": {
+          "type": "array",
+          "title": "Kinds that fromRef may copy",
+          "description": "Kinds that a LocalResource may copy with fromRef, besides ConfigMaps: namespaced kinds only, no Secrets. Whoever may create a LocalResource can publish every object of a listed kind in its namespace.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["resource"],
+            "properties": {
+              "apiGroup": {
+                "type": "string",
+                "title": "API group",
+                "description": "API group of the kind, such as apps. Empty for the core group."
+              },
+              "resource": {
+                "type": "string",
+                "title": "Resource",
+                "description": "Lowercase plural name of the kind, such as deployments."
+              }
+            }
+          }
+        }
+      }
+    },
     "env": {
       "type": "object",
       "title": "Environment variables",
