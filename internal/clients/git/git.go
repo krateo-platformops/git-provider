@@ -778,8 +778,11 @@ func (s *Repo) Commit(path, msg string, opt *IndexOptions) (plumbing.Hash, error
 			When:  time.Now(),
 		},
 	})
-	if err != nil {
+	if errors.Is(err, git.ErrEmptyCommit) {
 		return plumbing.Hash{}, NoErrAlreadyUpToDate
+	}
+	if err != nil {
+		return plumbing.Hash{}, fmt.Errorf("failed to commit: %w", err)
 	}
 
 	return hash, nil
