@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // The helpers below read and change single files of the branch, as a person does. A push leaves
@@ -29,6 +30,26 @@ func (r *Repo) WriteFile(name, content, message string) string {
 	r.git("add", "--", name)
 	r.git("commit", "-q", "-m", message)
 	return r.Head()
+}
+
+// SetExecutable commits the mode of the file name, 100755 or 100644, and returns the commit.
+func (r *Repo) SetExecutable(name string, executable bool, message string) string {
+	r.t.Helper()
+	r.atHead()
+	flag := "--chmod=-x"
+	if executable {
+		flag = "--chmod=+x"
+	}
+	r.git("update-index", flag, "--", name)
+	r.git("commit", "-q", "-m", message)
+	return r.Head()
+}
+
+// Mode is the mode the head of the branch records for the file name, and "" when it is not there.
+func (r *Repo) Mode(name string) string {
+	r.t.Helper()
+	mode, _, _ := strings.Cut(r.git("ls-tree", "refs/heads/"+r.branch, "--", name), " ")
+	return mode
 }
 
 // ReplaceByLink commits a symbolic link to target in place of the file or folder name.

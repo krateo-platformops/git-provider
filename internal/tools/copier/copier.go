@@ -29,6 +29,7 @@ type options struct {
 	originCopyPath  string
 	targetCopyPath  string
 	sourceClone     bool
+	sourceModes     bool
 }
 
 func defaultOptions() options {
@@ -173,7 +174,17 @@ func (e *RenderFailed) Error() string {
 		len(e.Errors), len(files), noun, strings.Join(files, ", "), e.Errors[0].Err)
 }
 
+// WithSourceModes gives a file the mode of its source file, executable or not: a new file always,
+// a file that is there when the copy overrides. Without it the mode of the source is not read.
+func WithSourceModes() Option {
+	return func(o *options) {
+		o.sourceModes = true
+	}
+}
+
 type Copier struct {
+	// override is the argument of the Copy that runs.
+	override     bool
 	fromFS       billy.Filesystem
 	toFS         billy.Filesystem
 	krateoIgnore *gi.GitIgnore
@@ -241,6 +252,7 @@ func (co *Copier) Copy(override bool) (err error) {
 		return fmt.Errorf("failed to set krateo ignore: %w", err)
 	}
 
+	co.override = override
 	co.renderErrors = nil
 	if err := co.copyDir(src, dst); err != nil {
 		return err
@@ -361,7 +373,7 @@ func (co *Copier) copyDir(src, dst string) (err error) {
 
 			// do the copy
 			if !doNotCopy {
-				err = co.copyFile(srcPath, dstPath, doNotRender)
+				err = co.copyFile(srcPath, dstPath, entry.Mode(), doNotRender)
 				if err != nil {
 					return
 				}
@@ -371,7 +383,7 @@ func (co *Copier) copyDir(src, dst string) (err error) {
 	return nil
 }
 
-func (co *Copier) copyFile(src, dst string, doNotRender bool) (err error) {
+func (co *Copier) copyFile(src, dst string, srcMode os.FileMode, doNotRender bool) (err error) {
 	fromFS, toFS := co.fromFS, co.toFS
 
 	if !doNotRender && co.renderFileNames != nil {
@@ -394,7 +406,20 @@ func (co *Copier) copyFile(src, dst string, doNotRender bool) (err error) {
 		return fmt.Errorf("cannot write the file for %q: %w", src, err)
 	}
 
-	out, err := toFS.Create(dst)
+	perm := os.FileMode(0o666)
+	if co.sourceModes {
+		perm = filePerm(srcMode)
+		// A file that is there keeps its mode when it is opened, so it is set on its own.
+		if co.override {
+			defer func() {
+				if err == nil {
+					err = setMode(toFS, dst, srcMode)
+				}
+			}()
+		}
+	}
+
+	out, err := toFS.OpenFile(dst, os.O_RDWR|os.O_CREATE|os.O_TRUNC, perm)
 	if err != nil {
 		return fmt.Errorf("failed to create destination file: %w", err)
 	}

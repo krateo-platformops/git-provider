@@ -391,6 +391,118 @@ func TestCommitsNameTheRepo(t *testing.T) {
 	require.Error(t, err)
 }
 
+const (
+	scriptFile    = "run.sh"
+	plainMode     = "100644"
+	executeMode   = "100755"
+	scriptContent = "#!/bin/sh\n"
+)
+
+func (l *lifecycle) requireMode(name, want string) {
+	l.t.Helper()
+	require.Equal(l.t, want, l.target.Mode(name), name)
+}
+
+// A new file has the mode of the source file, on the first sync and on an update.
+func TestNewFilesHaveTheModeOfTheSource(t *testing.T) {
+	for name, mutate := range map[string]func(cr *repov1alpha1.Repo){"override false": nil, "override true": overrideOn} {
+		t.Run(name, func(t *testing.T) {
+			l := newLifecycle(t, mutate)
+			l.origin.WriteFile(scriptFile, scriptContent, "add a script")
+			l.origin.SetExecutable(scriptFile, true, "make it executable")
+			l.synced()
+			l.requireMode(scriptFile, executeMode)
+			l.requireMode(appFile, plainMode)
+
+			l.origin.WriteFile("tools/"+scriptFile, scriptContent, "add another script")
+			l.origin.SetExecutable("tools/"+scriptFile, true, "make it executable")
+			l.synced()
+			l.requireMode("tools/"+scriptFile, executeMode)
+			l.requireKept()
+		})
+	}
+}
+
+// Only the mode differs, and the file is this Repo's own or override is true.
+func TestUpdateOfTheModeAlone(t *testing.T) {
+	for name, mutate := range map[string]func(cr *repov1alpha1.Repo){"own file": nil, "override true": overrideOn} {
+		t.Run(name, func(t *testing.T) {
+			l := newLifecycle(t, mutate)
+			l.synced()
+			l.requireMode(appFile, plainMode)
+
+			l.origin.SetExecutable(appFile, true, "make the app executable")
+			l.synced()
+			l.requireMode(appFile, executeMode)
+			l.requireFile(appFile, firstText)
+			l.requireKept()
+
+			l.origin.SetExecutable(appFile, false, "make the app plain")
+			l.synced()
+			l.requireMode(appFile, plainMode)
+			l.requireFile(appFile, firstText)
+			l.requireKept()
+		})
+	}
+}
+
+// A mode that a person set stays, and the file is named, until override true writes it.
+func TestUpdateKeepsAModeChangedByHand(t *testing.T) {
+	for name, tc := range map[string]struct {
+		source, target string
+		executable     bool
+	}{
+		"made executable": {source: plainMode, target: executeMode},
+		"made plain":      {source: executeMode, target: plainMode, executable: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			l := newLifecycle(t, nil)
+			if tc.executable {
+				l.origin.SetExecutable(appFile, true, "make the app executable")
+			}
+			l.synced()
+			l.requireMode(appFile, tc.source)
+			l.target.SetExecutable(appFile, !tc.executable, "a person changes the mode")
+
+			l.origin.WriteFile(configFile, secondText, "change the configuration")
+			l.synced()
+			l.requireMode(appFile, tc.target)
+			l.requireFile(configFile, secondText)
+			l.requireKept(appFile)
+
+			l.change(overrideOn)
+			l.origin.WriteFile(configFile, thirdText, "change the configuration again")
+			l.synced()
+			l.requireMode(appFile, tc.source)
+			l.requireKept()
+		})
+	}
+}
+
+func TestModeOfATemplatedFile(t *testing.T) {
+	const source = "{{ team }}.sh"
+	l := newLifecycle(t, func(cr *repov1alpha1.Repo) {
+		cr.Spec.ConfigMapKeyRef = &commonv1.ConfigMapKeySelector{
+			Reference: commonv1.Reference{Name: "values", Namespace: "team-a"}, Key: "values",
+		}
+	})
+	require.NoError(t, l.kube.Create(context.Background(), &corev1.ConfigMap{
+		ObjectMeta: metav1.ObjectMeta{Name: "values", Namespace: "team-a"},
+		Data:       map[string]string{"values": `{"team":"blue"}`},
+	}))
+	l.origin.WriteFile(source, "echo {{ team }}\n", "add a script")
+	l.origin.SetExecutable(source, true, "make it executable")
+	l.synced()
+	l.requireFile("blue.sh", "echo blue\n")
+	l.requireMode("blue.sh", executeMode)
+
+	l.origin.WriteFile(source, "printf {{ team }}\n", "change the script")
+	l.synced()
+	l.requireFile("blue.sh", "printf blue\n")
+	l.requireMode("blue.sh", executeMode)
+	l.requireKept()
+}
+
 func TestKeptFilesAreBounded(t *testing.T) {
 	require.Nil(t, keptFiles(nil))
 

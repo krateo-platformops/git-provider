@@ -19,8 +19,8 @@ import (
 )
 
 // With override false an update replaces the files this Repo wrote and leaves every other file as
-// it is. A file is its own when what it holds now was put there by one of its commits, which the
-// footer of the commit tells.
+// it is. A file is its own when what it holds now, content and mode, was put there by one of its
+// commits, which the footer of the commit tells.
 
 // maxKeptFiles is how many files the status names.
 const maxKeptFiles = 20
@@ -88,7 +88,7 @@ func updateOwnFiles(cr *repov1alpha1.Repo, toRepo *git.Repo, from billy.Filesyst
 				kept = append(kept, file)
 			case existing == nil:
 				write = append(write, file)
-			case existing.Size() != entry.Size():
+			case existing.Size() != entry.Size() || !copier.SameMode(existing.Mode(), entry.Mode()):
 				differ = append(differ, file)
 			default:
 				same, err := sameContent(rendered, target, file)
@@ -126,7 +126,11 @@ func updateOwnFiles(cr *repov1alpha1.Repo, toRepo *git.Repo, from billy.Filesyst
 		if err != nil {
 			return nil, err
 		}
-		if err := copier.WriteFile(target, file, content, 0o666); err != nil {
+		info, err := rendered.Lstat(file)
+		if err != nil {
+			return nil, fmt.Errorf("unable to check the mode of %s: %w", file, err)
+		}
+		if err := copier.WriteSourceFile(target, file, content, info.Mode()); err != nil {
 			return nil, err
 		}
 	}
