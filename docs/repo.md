@@ -61,7 +61,14 @@ metadata:
 > The Go template engine includes the [Sprig function library](http://masterminds.github.io/sprig/), providing a wide variety of template functions (e.g., string manipulation, math, default values).
 
 ### File Name Templating
-If you need to template the filename itself, you can only use the default `{{ }}` delimiters in the filename string (e.g., `{{ your-prop }}.yaml`), regardless of the engine chosen.
+Placeholders in the names of files and folders are filled in by the same engine and with the same delimiters as the content:
+
+| Engine | Name in the source |
+| :--- | :--- |
+| `mustache` (default) | `{{ your-prop }}.yaml` |
+| `gotemplate` | `{% .your_prop %}.yaml`, or the delimiters set in `krateo.io/templating-delims` |
+
+With `mustache`, a name always uses `{{ }}`: delimiters changed in the first line of a file apply to its content only. With `gotemplate`, a name in `{{ }}` is copied as it is.
 
 ## Synchronization & Overrides
 
