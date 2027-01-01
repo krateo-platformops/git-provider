@@ -56,9 +56,12 @@ func TestConnectResolvesUsernameForBasic(t *testing.T) {
 		Key:       "username",
 	}
 	c, cr := newConnectorFixture(t, "basic", missing)
-	_, err := c.Connect(context.Background(), cr)
-	if err == nil || !strings.Contains(err.Error(), "retrieving .toRepo username") {
-		t.Fatalf("expected a .toRepo username error for a dangling ref, got %v", err)
+	ext, err := c.Connect(context.Background(), cr)
+	if err != nil {
+		t.Fatalf("Connect with a usernameRef that points at no Secret: %v", err)
+	}
+	if _, err = ext.Observe(context.Background(), cr); err == nil || !strings.Contains(err.Error(), `Secret "does-not-exist" doesn't exist`) {
+		t.Fatalf("expected an error that names the missing Secret, got %v", err)
 	}
 }
 

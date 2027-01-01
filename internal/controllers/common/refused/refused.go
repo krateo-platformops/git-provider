@@ -36,6 +36,27 @@ type Client struct {
 
 var _ reconciler.ExternalClient = (*Client)(nil)
 
+// Waiting is the external client of a resource whose Secret does not exist in its namespace. Creating
+// the Secret is enough, so Ready is not BlockedUntilSpecChange, which readers take as a failure: a
+// Secret can arrive after the resource that uses it. What an earlier pass said about the Secrets stays.
+type Waiting struct{ Err error }
+
+var _ reconciler.ExternalClient = (*Waiting)(nil)
+
+// Observe reports the Secret that is not there; the error makes the runtime try again.
+func (w *Waiting) Observe(_ context.Context, mg resource.Managed) (reconciler.ExternalObservation, error) {
+	if meta.WasDeleted(mg) {
+		mg.SetConditions(commonv1.Deleting())
+		return reconciler.ExternalObservation{ResourceExists: false, ResourceUpToDate: true}, nil
+	}
+	mg.SetConditions(commonv1.Unavailable().WithMessage(w.Err.Error()), commonv1.ReconcileError(w.Err))
+	return reconciler.ExternalObservation{}, reconciler.ReadyAssessed(w.Err)
+}
+
+func (w *Waiting) Create(context.Context, resource.Managed) error { return w.Err }
+func (w *Waiting) Update(context.Context, resource.Managed) error { return w.Err }
+func (w *Waiting) Delete(context.Context, resource.Managed) error { return nil }
+
 // Release is the external client for a resource that is being deleted. Nothing is removed from any
 // repository when such a resource goes, so no Secret is read and no server is connected to, and the
 // deletion does not depend on a Secret that may be gone already.

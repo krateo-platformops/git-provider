@@ -105,6 +105,10 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 			// Nothing was connected to: the resource shows the refusal.
 			return &refused.Client{Err: err, Binding: &binding}, nil
 		}
+		var missing *ownns.Missing
+		if errors.As(err, &missing) {
+			return &refused.Waiting{Err: missing}, nil
+		}
 		return nil, err
 	}
 
