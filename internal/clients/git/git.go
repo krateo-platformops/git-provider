@@ -23,7 +23,6 @@ import (
 	"github.com/go-git/go-git/v5/storage"
 
 	"github.com/go-git/go-billy/v5"
-	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/config"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -250,8 +249,7 @@ func getLatestCommitRemote(ctx context.Context, opts ListOptions) (*string, erro
 	}
 	defer os.RemoveAll(tmpDir)
 
-	diskFS := osfs.New(tmpDir)
-	dotGitFS, err := diskFS.Chroot(".git")
+	worktreeFS, dotGitFS, err := cloneFilesystems(tmpDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create .git directory: %w", err)
 	}
@@ -261,7 +259,7 @@ func getLatestCommitRemote(ctx context.Context, opts ListOptions) (*string, erro
 		rawURL: opts.URL,
 		auth:   opts.Auth,
 		storer: storer,
-		fs:     diskFS,
+		fs:     worktreeFS,
 		cookie: opts.GitCookies,
 		tmpDir: tmpDir,
 	}
@@ -311,8 +309,7 @@ func IsInGitCommitHistory(ctx context.Context, opts ListOptions, hash string) (b
 	}
 	defer os.RemoveAll(tmpDir)
 
-	diskFS := osfs.New(tmpDir)
-	dotGitFS, err := diskFS.Chroot(".git")
+	worktreeFS, dotGitFS, err := cloneFilesystems(tmpDir)
 	if err != nil {
 		return false, fmt.Errorf("failed to create .git directory: %w", err)
 	}
@@ -323,7 +320,7 @@ func IsInGitCommitHistory(ctx context.Context, opts ListOptions, hash string) (b
 		rawURL: opts.URL,
 		auth:   opts.Auth,
 		storer: storer,
-		fs:     diskFS,
+		fs:     worktreeFS,
 		cookie: opts.GitCookies,
 		tmpDir: tmpDir,
 	}
@@ -426,8 +423,7 @@ func walkHistory(ctx context.Context, opts ListOptions, f func(commit *object.Co
 	}
 	defer os.RemoveAll(tmpDir)
 
-	diskFS := osfs.New(tmpDir)
-	dotGitFS, err := diskFS.Chroot(".git")
+	worktreeFS, dotGitFS, err := cloneFilesystems(tmpDir)
 	if err != nil {
 		return plumbing.Hash{}, fmt.Errorf("failed to create .git directory: %w", err)
 	}
@@ -438,7 +434,7 @@ func walkHistory(ctx context.Context, opts ListOptions, f func(commit *object.Co
 		rawURL: opts.URL,
 		auth:   opts.Auth,
 		storer: storer,
-		fs:     diskFS,
+		fs:     worktreeFS,
 		cookie: opts.GitCookies,
 		tmpDir: tmpDir,
 	}
@@ -563,9 +559,7 @@ func Clone(ctx context.Context, opts CloneOptions) (*Repo, error) {
 		return nil, fmt.Errorf("failed to create temporary directory: %w", err)
 	}
 
-	diskFS := osfs.New(tmpDir)
-
-	dotGitFS, err := diskFS.Chroot(".git")
+	worktreeFS, dotGitFS, err := cloneFilesystems(tmpDir)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create .git directory: %w", err)
 	}
@@ -575,7 +569,7 @@ func Clone(ctx context.Context, opts CloneOptions) (*Repo, error) {
 		rawURL: opts.URL,
 		auth:   opts.Auth,
 		storer: storer,
-		fs:     diskFS,
+		fs:     worktreeFS,
 		cookie: opts.GitCookies,
 		tmpDir: tmpDir,
 	}
