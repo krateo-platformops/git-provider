@@ -10,6 +10,8 @@ This page applies to `Repo` and `LocalResource`.
 *   The message is one sentence, the same whether or not the object exists in the other namespace: `Secret "x" can't be used from namespace "a": it doesn't exist there, or it is in another namespace. Put the Secret into namespace "a" and name that namespace in the reference.`
 *   Nothing is read, and the provider connects to no server. A resource that is being deleted is released without reading any Secret: neither a refusal nor a Secret that is already gone holds a deletion.
 
+A Secret that does not exist in the own namespace is not a refusal: `Ready` is `False` with reason `Unavailable`, and the message says it: `Secret "x" doesn't exist in namespace "a", and only Secrets of that namespace are used. Create it there, or name another one in the reference.` Nothing is connected to. Once the Secret is there, the resource goes on by itself.
+
 To fix a refused `Repo` or `LocalResource`, create the Secret (or ConfigMap) in its namespace and change the reference. In `toRepo` of a `LocalResource` the `credentials` can be edited (`authMethod`, `secretRef`, `usernameRef`); `url`, `branch`, `path` and `cloneFromBranch` cannot. The new reference is checked as above before anything is sent, and changing the credentials makes no commit by itself. A `LocalResource` installed by a Helm chart is corrected with `helm upgrade` and the new value.
 
 Whoever may create or change a `Repo` or `LocalResource` can use every Secret of its namespace with it; give these rights accordingly.

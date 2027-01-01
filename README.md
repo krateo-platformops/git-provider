@@ -29,6 +29,8 @@ For detailed configuration, templating rules, and synchronization behavior, plea
 *   📖 [**LocalResource CR Documentation**](docs/local-resource.md)
 *   📖 [**Credentials and references**](docs/credentials.md)
 
+**Credentials:** a `Repo` or `LocalResource` uses only Secrets of its own namespace. Create the Secret there and name it in the resource; until it exists, `Ready` is `False` and the message says which Secret is missing.
+
 All pages: [docs/index.md](docs/index.md).
 
 ## Environment Variables
