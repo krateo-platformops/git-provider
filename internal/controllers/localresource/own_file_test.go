@@ -69,7 +69,7 @@ func (l *lifecycle) requireRefused(file string) {
 	ready := cr.GetCondition(commonv1.TypeReady)
 	require.Equal(l.t, metav1.ConditionFalse, ready.Status)
 	require.Equal(l.t, blockedReason, ready.Reason)
-	require.Contains(l.t, ready.Message, file+" on branch "+branch)
+	require.Contains(l.t, ready.Message, file+" on branch "+cr.Spec.ToRepo.Branch)
 	require.Contains(l.t, ready.Message, "that this resource did not write")
 	require.Equal(l.t, commonv1.ReasonReconcileError, cr.GetCondition(commonv1.TypeSynced).Reason)
 	require.NotNil(l.t, cr.Status.Refused)
@@ -340,7 +340,7 @@ func TestUpdateWithNothingToCommit(t *testing.T) {
 }
 
 // What a first create does with a file that is already there. It is left as it is and the resource
-// reports Available, also after the source changes: no commit names the resource.
+// reports Available, until the source changes: that update is refused.
 func TestCreateOverAnExistingFileWritesNothing(t *testing.T) {
 	l := newLifecycle(t, true)
 	l.target.WriteFile(ownFile, someoneElse, "a person adds the file first")
@@ -348,7 +348,7 @@ func TestCreateOverAnExistingFileWritesNothing(t *testing.T) {
 	l.settle(8)
 	requireReady(t, l)
 	l.source(second)
-	l.settle(8)
+	l.settle(1)
+	l.requireRefused(ownFile)
 	require.Equal(t, before, l.snapshot())
-	requireReady(t, l)
 }

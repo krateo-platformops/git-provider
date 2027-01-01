@@ -7,6 +7,7 @@ import (
 
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
 	"github.com/krateo-platformops/provider-runtime/pkg/logging"
+	"github.com/krateo-platformops/provider-runtime/pkg/meta"
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler"
 	"github.com/krateo-platformops/provider-runtime/pkg/reconciler/reconcilertest"
 	"github.com/stretchr/testify/require"
@@ -115,6 +116,36 @@ func TestObserveSetsReady(t *testing.T) {
 		"RecordedWithoutFooter": {
 			setup: func(_ *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
 				cr.Status.TargetCommitId = target.Commit("content already there")
+			},
+			wantObservation: current,
+			wantReady:       commonv1.ReasonAvailable,
+		},
+		// The same, with a source that is not the one of that sync: Update takes it into account.
+		"SourceChangedWithoutFooter": {
+			setup: func(_ *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
+				cr.Status.TargetCommitId = target.Commit("content already there")
+				cr.Status.SyncedSpecHash = "earlier"
+				cr.Spec.SyncEnabled = true
+			},
+			wantObservation: drifted,
+			wantReady:       commonv1.ReasonAvailable,
+		},
+		// Update would do nothing, so it is not asked for.
+		"SourceChangedWithoutFooterAndSyncDisabled": {
+			setup: func(_ *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
+				cr.Status.TargetCommitId = target.Commit("content already there")
+				cr.Status.SyncedSpecHash = "earlier"
+				cr.Spec.SyncEnabled = false
+			},
+			wantObservation: current,
+			wantReady:       commonv1.ReasonAvailable,
+		},
+		"SourceChangedWithoutFooterAndThePolicyForbidsUpdate": {
+			setup: func(_ *testing.T, target *gittest.Repo, cr *localresourcev1alpha1.LocalResource) {
+				cr.Status.TargetCommitId = target.Commit("content already there")
+				cr.Status.SyncedSpecHash = "earlier"
+				cr.Spec.SyncEnabled = true
+				meta.AddAnnotations(cr, map[string]string{meta.AnnotationKeyManagementPolicy: meta.ManagementPolicyObserve})
 			},
 			wantObservation: current,
 			wantReady:       commonv1.ReasonAvailable,
