@@ -83,8 +83,7 @@ type RepoSpec struct {
 	EnableUpdate bool `json:"enableUpdate,omitempty"`
 
 	// Override: If `true`, the provider will override the existing files in the destination repository with the files from the source repository.
-	// If `false`, the provider will only add new files and update existing files in the destination repository.
-	// If not set, the provider will use the default behavior of adding new files.
+	// If `false` or not set, the provider adds the files that are not there. An update also replaces a file that still holds what this Repo wrote. Every other file is left as it is, and status.keptFiles names those that differ from the source.
 	// Avoid using this option with originPath from / to /, as it will override also service folders like .git, .github, .gitignore, etc.
 	// +kubebuilder:default:=false
 	// +optional
@@ -112,6 +111,20 @@ type RepoStatus struct {
 	// published rather than what was.
 	// +optional
 	TemplatingErrors []commonapis.TemplatingError `json:"templatingErrors,omitempty"`
+
+	// KeptFiles: files of the source that the last update with override false left as they are in
+	// the target, because they hold content this Repo did not write. Not set when there are none
+	// +optional
+	KeptFiles *KeptFiles `json:"keptFiles,omitempty"`
+}
+
+// KeptFiles are files of the target that differ from the source and were not replaced.
+type KeptFiles struct {
+	// Count: how many files there are
+	Count int `json:"count"`
+
+	// Files: their paths in the target repository, the first 20 by name
+	Files []string `json:"files"`
 }
 
 // +kubebuilder:object:root=true

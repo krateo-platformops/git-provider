@@ -23,6 +23,8 @@ var (
 	ErrGitDir = errors.New("nothing inside .git is copied or written: git keeps its own data there")
 	// ErrOutside: a path of the copy does not stay in the repository.
 	ErrOutside = errors.New("the path leads out of the repository")
+	// ErrLinks: a path of the copy goes through more than maxLinks symbolic links.
+	ErrLinks = errors.New("too many symbolic links")
 )
 
 // WithSourceClone says that the source is a clone: the .git at its root is the clone's own data
@@ -43,7 +45,9 @@ func startError(field, path string, err error) error {
 }
 
 // checkPath reports whether path may be written in fs. Its errors name no path: a path can hold a
-// value from the templating, so the caller names what the resource or the source calls it.
+// value from the templating, so the caller decides what to name. A copy names what the resource or
+// the source calls it. An update that leaves files of others as they are names the rendered path,
+// which is in the target repository in plain text as well; its values never come from a Secret.
 func checkPath(fs billy.Filesystem, path string) error {
 	parts := strings.Split(filepath.ToSlash(filepath.Clean(path)), "/")
 	var walked []string
@@ -79,7 +83,7 @@ func checkPath(fs billy.Filesystem, path string) error {
 		}
 
 		if links++; links > maxLinks {
-			return errors.New("too many symbolic links")
+			return ErrLinks
 		}
 		target, err := fs.Readlink(current)
 		if err != nil {

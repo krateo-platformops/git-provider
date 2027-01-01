@@ -90,3 +90,35 @@ func ParseLocalResourceCommitFooter(footer string) (namespace, name, specHash st
 	sh := footerStruct.SpecHash
 	return ns, nm, sh, nil
 }
+
+// A Repo names itself in its commits too. There is no hash of the spec: a Repo reads its footer
+// only to know which files are its own.
+
+type repoCommitFooter struct {
+	Namespace string `json:"namespace"`
+	Name      string `json:"name"`
+}
+
+const repoCommitFooterPrefix = "Managed by git-provider Repo:"
+
+func RepoCommitFooter(namespace, name string) (string, error) {
+	b, err := json.Marshal(repoCommitFooter{Namespace: namespace, Name: name})
+	if err != nil {
+		return "", fmt.Errorf("unable to marshal Repo commit footer: %w", err)
+	}
+	return fmt.Sprintf("%s %s", repoCommitFooterPrefix, b), nil
+}
+
+// ParseRepoCommitFooter reads the Repo footer at the end of a commit message. A message that goes
+// on after it is not one a Repo wrote, and has none.
+func ParseRepoCommitFooter(message string) (namespace, name string, err error) {
+	start := strings.LastIndex(message, repoCommitFooterPrefix)
+	if start == -1 {
+		return "", "", fmt.Errorf("Repo commit footer not found")
+	}
+	var f repoCommitFooter
+	if err := json.Unmarshal([]byte(message[start+len(repoCommitFooterPrefix):]), &f); err != nil {
+		return "", "", fmt.Errorf("unable to unmarshal Repo commit footer: %w", err)
+	}
+	return f.Namespace, f.Name, nil
+}

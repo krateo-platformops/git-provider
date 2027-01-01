@@ -838,7 +838,8 @@ func TestController(t *testing.T) {
 				require.NoError(t, err)
 				require.NotEqual(t, initialTarget, updated.Status.TargetCommitId)
 				require.Equal(t, "target protected\n", readRemoteFile(t, "dst-tc10", "main", "content/existing.txt"))
-				require.Equal(t, "shared v1\n", readRemoteFile(t, "dst-tc10", "main", "content/shared.txt"))
+				require.Equal(t, "shared v2\n", readRemoteFile(t, "dst-tc10", "main", "content/shared.txt"))
+				require.Equal(t, &repov1alpha1.KeptFiles{Count: 1, Files: []string{"content/existing.txt"}}, updated.Status.KeptFiles)
 				require.Equal(t, "arrived later\n", readRemoteFile(t, "dst-tc10", "main", "content/new-after.txt"))
 			},
 		},

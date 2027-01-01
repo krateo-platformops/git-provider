@@ -395,7 +395,7 @@ func TestSyncReportsSignalsPerRemote(t *testing.T) {
 			e := newObserveExternal()
 			e.rec = *plumbingevent.NewAPIRecorder(events.NewFakeRecorder(100))
 
-			err = e.SyncRepos(ratelimit.WithSink(context.Background(), g), cr, "first commit")
+			err = e.SyncRepos(ratelimit.WithSink(context.Background(), g), cr, "first commit", false)
 			require.Error(t, err)
 
 			_, d := g.Acquire(context.Background(), keyOf(cr, tc.fromRefuses))

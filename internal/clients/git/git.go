@@ -790,61 +790,92 @@ func (s *Repo) IsNewBranch() bool {
 	return ptr.Deref(s.isNewBranch, false)
 }
 
-// WroteFile reports whether what file holds at HEAD was put there by a commit whose message own
-// accepts: that commit changed the file, to the same content and mode it has now.
+// WroteFile is WroteFiles for one file.
 func (s *Repo) WroteFile(file string, own func(message string) bool) (bool, error) {
+	wrote, err := s.WroteFiles([]string{file}, own)
+	return wrote[file], err
+}
+
+// WroteFiles reports which of files hold at HEAD what was put there by a commit whose message own
+// accepts: that commit changed the file, to the same content and mode it has now. The history is
+// read once, whatever the number of files.
+func (s *Repo) WroteFiles(files []string, own func(message string) bool) (map[string]bool, error) {
+	wrote := map[string]bool{}
+	if len(files) == 0 {
+		return wrote, nil
+	}
 	head, err := s.repo.Head()
 	if errors.Is(err, plumbing.ErrReferenceNotFound) {
-		return false, nil
+		return wrote, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("failed to get HEAD: %w", err)
+		return nil, fmt.Errorf("failed to get HEAD: %w", err)
 	}
 	commit, err := s.repo.CommitObject(head.Hash())
 	if err != nil {
-		return false, fmt.Errorf("failed to get the HEAD commit: %w", err)
+		return nil, fmt.Errorf("failed to get the HEAD commit: %w", err)
 	}
 
-	name := strings.TrimPrefix(path.Clean("/"+file), "/")
-	current, found, err := entryAt(commit, name)
-	if err != nil || !found {
-		return false, err
+	// What the files hold now, without those already known to be written by an accepted commit.
+	current := map[string]fileEntry{}
+	now := newCommitFiles(commit)
+	for _, file := range files {
+		entry, found, err := now.entry(file)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			current[file] = entry
+		}
 	}
 
 	iter, err := s.repo.Log(&git.LogOptions{From: head.Hash()})
 	if err != nil {
-		return false, fmt.Errorf("failed to get commit history: %w", err)
+		return nil, fmt.Errorf("failed to get commit history: %w", err)
 	}
 	defer iter.Close()
 
-	wrote := false
 	err = iter.ForEach(func(c *object.Commit) error {
+		if len(current) == 0 {
+			return storer.ErrStop
+		}
 		if !own(c.Message) {
 			return nil
 		}
-		entry, found, err := entryAt(c, name)
-		if err != nil || !found || entry != current {
-			return err
-		}
+		after := newCommitFiles(c)
+		var before *commitFiles
 		if c.NumParents() > 0 {
 			parent, err := c.Parent(0)
 			if err != nil {
 				return err
 			}
-			before, found, err := entryAt(parent, name)
+			before = newCommitFiles(parent)
+		}
+		for file, want := range current {
+			entry, found, err := after.entry(file)
 			if err != nil {
 				return err
 			}
-			if found && before == current {
-				// The commit carries the file without having changed it.
-				return nil
+			if !found || entry != want {
+				continue
 			}
+			if before != nil {
+				entry, found, err := before.entry(file)
+				if err != nil {
+					return err
+				}
+				if found && entry == want {
+					// The commit carries the file without having changed it.
+					continue
+				}
+			}
+			wrote[file] = true
+			delete(current, file)
 		}
-		wrote = true
-		return storer.ErrStop
+		return nil
 	})
 	if err != nil {
-		return false, fmt.Errorf("failed to iterate through commits: %w", err)
+		return nil, fmt.Errorf("failed to iterate through commits: %w", err)
 	}
 	return wrote, nil
 }
@@ -854,36 +885,71 @@ type fileEntry struct {
 	mode filemode.FileMode
 }
 
-// entryAt is the content and mode of the file name in commit c, and whether c has it. A file or a
-// link where name has a folder means that c does not have it. A tree that cannot be read is an error.
-func entryAt(c *object.Commit, name string) (fileEntry, bool, error) {
-	tree, err := c.Tree()
-	if err != nil {
-		return fileEntry{}, false, fmt.Errorf("failed to get the tree of commit %s: %w", c.Hash, err)
+// commitFiles reads files of one commit, each folder once.
+type commitFiles struct {
+	commit  *object.Commit
+	folders map[string]*commitFolder
+}
+
+type commitFolder struct {
+	tree    *object.Tree
+	entries map[string]object.TreeEntry
+}
+
+func newCommitFiles(c *object.Commit) *commitFiles {
+	return &commitFiles{commit: c, folders: map[string]*commitFolder{}}
+}
+
+// entry is the content and mode of file in the commit, and whether the commit has it. A file or a
+// link where file has a folder means that the commit does not have it. A tree that cannot be read
+// is an error.
+func (f *commitFiles) entry(file string) (fileEntry, bool, error) {
+	file = path.Clean("/" + file)
+	folder, err := f.folder(path.Dir(file))
+	if err != nil || folder == nil {
+		return fileEntry{}, false, err
 	}
-	parts := strings.Split(name, "/")
-	for i, part := range parts {
-		var entry *object.TreeEntry
-		for j := range tree.Entries {
-			if tree.Entries[j].Name == part {
-				entry = &tree.Entries[j]
-				break
-			}
+	entry, found := folder.entries[path.Base(file)]
+	if !found {
+		return fileEntry{}, false, nil
+	}
+	return fileEntry{hash: entry.Hash, mode: entry.Mode}, true, nil
+}
+
+// folder is the folder dir, a clean path that starts with /, or nil when the commit has none there.
+func (f *commitFiles) folder(dir string) (*commitFolder, error) {
+	if known, ok := f.folders[dir]; ok {
+		return known, nil
+	}
+
+	var tree *object.Tree
+	if dir == "/" {
+		var err error
+		if tree, err = f.commit.Tree(); err != nil {
+			return nil, fmt.Errorf("failed to get the tree of commit %s: %w", f.commit.Hash, err)
 		}
-		if entry == nil {
-			return fileEntry{}, false, nil
+	} else {
+		parent, err := f.folder(path.Dir(dir))
+		if err != nil {
+			return nil, err
 		}
-		if i == len(parts)-1 {
-			return fileEntry{hash: entry.Hash, mode: entry.Mode}, true, nil
+		if parent == nil || parent.entries[path.Base(dir)].Mode != filemode.Dir {
+			f.folders[dir] = nil
+			return nil, nil
 		}
-		if entry.Mode != filemode.Dir {
-			return fileEntry{}, false, nil
-		}
-		if tree, err = tree.Tree(part); err != nil {
-			return fileEntry{}, false, fmt.Errorf("failed to read a folder in commit %s: %w", c.Hash, err)
+		if tree, err = parent.tree.Tree(path.Base(dir)); err != nil {
+			return nil, fmt.Errorf("failed to read a folder in commit %s: %w", f.commit.Hash, err)
 		}
 	}
-	return fileEntry{}, false, nil
+
+	folder := &commitFolder{tree: tree, entries: make(map[string]object.TreeEntry, len(tree.Entries))}
+	for _, entry := range tree.Entries {
+		if _, found := folder.entries[entry.Name]; !found {
+			folder.entries[entry.Name] = entry
+		}
+	}
+	f.folders[dir] = folder
+	return folder, nil
 }
 
 // Push and Pull use the address, the credential and the TLS setting the repository was cloned with.
