@@ -77,6 +77,13 @@ func (r *Repo) RecreateBranch(message string) string {
 	return hash
 }
 
+// CreateBranch makes the branch at the head of the branch from and returns that commit.
+func (r *Repo) CreateBranch(from string) string {
+	r.t.Helper()
+	r.git("branch", r.branch, from)
+	return r.Head()
+}
+
 // HasBranch reports whether the branch exists.
 func (r *Repo) HasBranch() bool {
 	r.t.Helper()

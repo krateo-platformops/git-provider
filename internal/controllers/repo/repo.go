@@ -570,8 +570,18 @@ func (e *external) SyncRepos(ctx context.Context, cr *repov1alpha1.Repo, commitM
 		if err != nil {
 			return e.failSync(ctx, cr, fmt.Errorf("unable to get latest commit from target repo: %w", err))
 		}
-		e.log.Info("Target repo not commited", "branch", toRepo.CurrentBranch(), "status", "repository already up-to-date")
-		e.rec.Event(cr, plumbingevent.Normal("RepoAlreadyUpToDate", "Reconciling", fmt.Sprintf("Target repo already up-to-date on branch %s", toRepo.CurrentBranch())))
+		// A new branch is not on the remote yet, so it is pushed before anything is recorded.
+		created, err := toRepo.PushNewBranch(toCtx, "origin", e.cfg.Insecure)
+		if err != nil {
+			return e.failSync(ctx, cr, fmt.Errorf("unable to push target repo: %w", err))
+		}
+		if created {
+			e.log.Info("Target repo pushed without a new commit", "branch", toRepo.CurrentBranch(), "commitId", toRepoCommitId)
+			e.rec.Event(cr, plumbingevent.Normal("RepoPushSuccess", "Reconciling", fmt.Sprintf("Target repo pushed branch %s", toRepo.CurrentBranch())))
+		} else {
+			e.log.Info("Target repo not commited", "branch", toRepo.CurrentBranch(), "status", "repository already up-to-date")
+			e.rec.Event(cr, plumbingevent.Normal("RepoAlreadyUpToDate", "Reconciling", fmt.Sprintf("Target repo already up-to-date on branch %s", toRepo.CurrentBranch())))
+		}
 
 		meta.SetExternalName(cr, toRepoCommitId)
 		cr.Status.OriginCommitId = fromRepoCommitId

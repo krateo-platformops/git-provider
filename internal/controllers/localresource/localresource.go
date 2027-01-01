@@ -408,8 +408,10 @@ func (e *external) checkFromRef(ctx context.Context, cr *localResourcev1alpha1.L
 //
 // When the provider will write the file again, that is Update (ResourceExists with
 // ResourceUpToDate false), which commits once and records the new commit, so the next Observe finds
-// it and the resource converges. Ready is Unavailable meanwhile: the controller clears that itself.
-// That is the answer whether the branch is gone or was rewritten.
+// it and the resource converges. When the branch is gone and cloneFromBranch already holds the file,
+// Update makes the branch again at the head of cloneFromBranch and records that commit. Ready is
+// Unavailable meanwhile: the controller clears that itself. That is the answer whether the branch
+// is gone or was rewritten.
 //
 // Update does nothing while spec.syncEnabled is false, or while the management policy does not
 // allow Update. Then:
@@ -729,7 +731,18 @@ func (e *external) SyncLocalResources(ctx context.Context, cr *localResourcev1al
 		if err != nil {
 			return fmt.Errorf("unable to get latest commit from target LocalResource: %w", err)
 		}
-		log.Debug("Target LocalResource not commited", "branch", toRepo.CurrentBranch(), "status", "repository already up-to-date")
+		// A new branch is not on the remote yet, so it is pushed before anything is recorded.
+		created, err := toRepo.PushNewBranch(toCtx, "origin", e.cfg.Insecure)
+		if err != nil {
+			return fmt.Errorf("unable to push target LocalResource: %w", err)
+		}
+		if created {
+			log.Info("Target LocalResource pushed without a new commit", "branch", toRepo.CurrentBranch(), "commitId", toLocalResourceCommitId)
+			e.rec.Eventf(cr, nil, corev1.EventTypeNormal, "LocalResourcePushSuccess", "Push",
+				"Target LocalResource pushed branch %s", toRepo.CurrentBranch())
+		} else {
+			log.Debug("Target LocalResource not commited", "branch", toRepo.CurrentBranch(), "status", "repository already up-to-date")
+		}
 
 		meta.SetExternalName(cr, toLocalResourceCommitId)
 		cr.Status.TargetCommitId = toLocalResourceCommitId
