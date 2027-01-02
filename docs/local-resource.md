@@ -42,6 +42,30 @@ fromResource:
 
 `fromRef` takes plain names: `apiVersion` is a version (`v1`) or a group and a version (`apps/v1`), `resource` is the lowercase plural name of the resource (`configmaps`, not `ConfigMap`), `name` is made of letters, digits, `-`, `.`, `_` and `:`, and `namespace` is a namespace name. The namespace is required and must be the one of the LocalResource: a resource that is not namespaced (a ClusterRole, a Namespace) is not copied.
 
+git-provider may read ConfigMaps. To copy another kind, list it in the values of the `git-provider` chart:
+
+```yaml
+fromRef:
+  resources:
+    - apiGroup: apps # leave it out for the core group
+      resource: deployments
+```
+
+Whoever may create a LocalResource can publish every object of a listed kind in its namespace. Secrets, wildcards and subresources can't be listed. Kinds that are not namespaced are never copied; don't list them.
+
+As long as a kind is not listed:
+
+- A LocalResource that hasn't published yet, or that has `syncEnabled: true`, is no longer synced: its `Synced` condition contains `is forbidden` and names the kind, and nothing is committed. Once the kind is listed, it continues by itself.
+- One that has already published and has `syncEnabled: false` stays as it is, without a message.
+
+To find the LocalResources that copy another kind:
+
+```sh
+kubectl get localresources.git.krateo.io -A -o json | jq -r '.items[]
+  | select(.spec.fromResource.fromRef | . != null and (.apiVersion != "v1" or .resource != "configmaps"))
+  | "\(.metadata.namespace)/\(.metadata.name): \(.spec.fromResource.fromRef | .apiVersion + " " + .resource)"'
+```
+
 A reference that is not accepted is not read, and nothing is committed. `Ready` is `False` with reason `BlockedUntilSpecChange`, `Synced` is `False`, and the message says what to change; it is the same whether or not the object exists. `fromRef` cannot be edited once set, so a LocalResource whose reference is refused is replaced by a new one: delete it and create it again with `fromYaml`, `fromString`, or a reference to another resource. What the refused LocalResource committed earlier stays in the repository.
 
 ### 3. `FromString`

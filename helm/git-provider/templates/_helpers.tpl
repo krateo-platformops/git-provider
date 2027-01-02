@@ -62,3 +62,25 @@ Create the name of the service account to use
 {{- fail "serviceAccount.name is required when serviceAccount.create is false: the ClusterRole is bound to it, and not to the namespace's default ServiceAccount" }}
 {{- end }}
 {{- end }}
+
+{{/*
+Refuse an entry of fromRef.resources that is not one namespaced kind. Secrets are never copied.
+*/}}
+{{- define "git-provider.checkFromRefResource" -}}
+{{- $r := .resource | default "" }}
+{{- $g := .apiGroup | default "" }}
+{{- if not (regexMatch "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$" $r) }}
+{{- fail (printf "fromRef.resources: resource %q is not the lowercase plural name of one kind, such as deployments" $r) }}
+{{- end }}
+{{- if not (regexMatch "^([a-z0-9]([-a-z0-9]*[a-z0-9])?([.][a-z0-9]([-a-z0-9]*[a-z0-9])?)*)?$" $g) }}
+{{- fail (printf "fromRef.resources: apiGroup %q is not the name of one API group, such as apps (empty for the core group)" $g) }}
+{{- end }}
+{{- if has $r (list "secret" "secrets") }}
+{{- fail "fromRef.resources: a Secret is not copied into a repository, so it can't be listed" }}
+{{- end }}
+{{- $core := list "componentstatuses" "namespaces" "nodes" "persistentvolumes" }}
+{{- $rbac := list "clusterroles" "clusterrolebindings" }}
+{{- if or (and (eq $g "") (has $r $core)) (and (eq $g "rbac.authorization.k8s.io") (has $r $rbac)) }}
+{{- fail (printf "fromRef.resources: %q is not namespaced, and only namespaced kinds are copied" $r) }}
+{{- end }}
+{{- end }}

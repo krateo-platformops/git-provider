@@ -5,11 +5,7 @@ metadata:
   labels:
     {{- include "git-provider.labels" . | nindent 4 }}
 rules:
-  # ClusterVisibilty, needed to get resource from references across namespaces
-  - apiGroups: ["*"]
-    resources: ["*"]
-    verbs: ["get"]
-
+  # Every rule names its kinds.
   - apiGroups: ["git.krateo.io"]
     resources: ["localresources"]
     verbs: ["create", "delete", "get", "list", "patch", "update", "watch"]
@@ -33,7 +29,15 @@ rules:
   - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch", "update"]
-    
+
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch", "update"]
+  {{- range (.Values.fromRef).resources }}
+  {{- include "git-provider.checkFromRefResource" . }}
+
+  # fromRef.resources: a kind that a LocalResource may copy, besides ConfigMaps
+  - apiGroups: [{{ .apiGroup | default "" | quote }}]
+    resources: [{{ .resource | quote }}]
+    verbs: ["get"]
+  {{- end }}
