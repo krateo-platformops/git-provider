@@ -9,6 +9,7 @@ package ownns
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	commonv1 "github.com/krateo-platformops/provider-runtime/apis/common/v1"
@@ -46,6 +47,37 @@ func missingSecret(name, own string, err error) error {
 	return &Missing{err: err, msg: fmt.Sprintf(
 		"Secret %q doesn't exist in namespace %q, and only Secrets of that namespace are used. "+
 			"Create it there, or name another one in the reference.", name, own)}
+}
+
+// NotAllowed is a read that the rights of git-provider do not cover. The API server answers it
+// without looking for the object, so the text says nothing about whether the object exists.
+type NotAllowed struct {
+	msg string
+	err error
+}
+
+func (n *NotAllowed) Error() string { return n.msg }
+
+func (n *NotAllowed) Unwrap() error { return n.err }
+
+func notAllowed(kind, name, own string, err error) error {
+	return &NotAllowed{err: err, msg: fmt.Sprintf(
+		"git-provider isn't allowed to read the %s %q in namespace %q. An administrator has to give it that right.",
+		kind, name, own)}
+}
+
+// Waits returns the error in err that somebody else clears, without a change of the resource: a
+// *Missing or a *NotAllowed. It is nil for any other error.
+func Waits(err error) error {
+	var missing *Missing
+	if errors.As(err, &missing) {
+		return missing
+	}
+	var denied *NotAllowed
+	if errors.As(err, &denied) {
+		return denied
+	}
+	return nil
 }
 
 // Check validates the namespace of a reference to a Secret or a ConfigMap, without reading it. The
@@ -93,6 +125,9 @@ func Secret(ctx context.Context, kube client.Reader, own string, ref *commonv1.S
 	if apierrors.IsNotFound(err) {
 		return nil, missingSecret(ref.Name, own, err)
 	}
+	if apierrors.IsForbidden(err) {
+		return nil, notAllowed("Secret", ref.Name, own, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("cannot get %s secret: %w", ref.Name, err)
 	}
@@ -108,7 +143,11 @@ func ConfigMapValue(ctx context.Context, kube client.Reader, own string, ref *co
 		return "", err
 	}
 	cm := &corev1.ConfigMap{}
-	if err := kube.Get(ctx, types.NamespacedName{Namespace: own, Name: ref.Name}, cm); err != nil {
+	err := kube.Get(ctx, types.NamespacedName{Namespace: own, Name: ref.Name}, cm)
+	if apierrors.IsForbidden(err) {
+		return "", notAllowed("ConfigMap", ref.Name, own, err)
+	}
+	if err != nil {
 		return "", fmt.Errorf("cannot get %s configmap: %w", ref.Name, err)
 	}
 	return string(cm.Data[ref.Key]), nil

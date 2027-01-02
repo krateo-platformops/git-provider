@@ -12,9 +12,69 @@ This page applies to `Repo` and `LocalResource`.
 
 A Secret that does not exist in the own namespace is not a refusal: `Ready` is `False` with reason `Unavailable`, and the message says it: `Secret "x" doesn't exist in namespace "a", and only Secrets of that namespace are used. Create it there, or name another one in the reference.` Nothing is connected to. Once the Secret is there, the resource goes on by itself.
 
+A Secret that git-provider has no right to read is reported the same way, and the message says that an administrator has to give it that right: see [below](#a-secret-that-is-not-allowed). Secrets and ConfigMaps are read one by one, by the name a resource gives, and are not kept in memory: a change is used from the next reconcile on.
+
 To fix a refused `Repo` or `LocalResource`, create the Secret (or ConfigMap) in its namespace and change the reference. In `toRepo` of a `LocalResource` the `credentials` can be edited (`authMethod`, `secretRef`, `usernameRef`); `url`, `branch`, `path` and `cloneFromBranch` cannot. The new reference is checked as above before anything is sent, and changing the credentials makes no commit by itself. A `LocalResource` installed by a Helm chart is corrected with `helm upgrade` and the new value.
 
-Whoever may create or change a `Repo` or `LocalResource` can use every Secret of its namespace with it; give these rights accordingly.
+Whoever may create or change a `Repo` or `LocalResource` can use every Secret of its namespace that git-provider may read; give these rights accordingly.
+
+## Which Secrets git-provider may read
+
+An administrator decides this in the values of the `git-provider` chart. A name in a `Repo` or a `LocalResource` gives no right.
+
+```yaml
+secretAccess:
+  mode: listed
+  namespaces:
+    - name: team-a
+      secrets: [git-credentials]   # only these
+    - name: tools
+      allSecrets: true             # every Secret of this namespace
+    - name: docs                   # no Secret, only ConfigMaps and the kinds in fromRef.resources
+```
+
+| `mode` | What git-provider may read |
+|---|---|
+| `cluster` (default) | Every Secret and ConfigMap of the cluster, and every object of the kinds in `fromRef.resources`. The list has no effect yet, but mistakes in it are refused already, so it can be filled in before the switch. **Deprecated:** a later version removes this mode. |
+| `listed` | Only what the list says. There is no cluster-wide right on Secrets, ConfigMaps or the kinds in `fromRef.resources`. |
+
+The right is always `get`: one object, by its name.
+
+### Listed namespaces
+
+Each entry of `namespaces` makes a Role and a RoleBinding in that namespace. They allow its ConfigMaps, the kinds in `fromRef.resources`, and these Secrets:
+
+*   `secrets`: only the Secrets with these names. They don't have to exist yet.
+*   `allSecrets: true`: **every Secret of the namespace**, also those of other programs and those that are made later. Use it only for a namespace whose Secrets may all be used by everybody who may create a `Repo` or a `LocalResource` there.
+*   Neither of them, or an empty list: no Secret. An empty list never means "every Secret".
+
+Names together with `allSecrets: true` are refused, and so is a namespace that is listed twice. There are no patterns: `*` is refused.
+
+The namespace has to exist before the chart is installed or updated, and whoever does that needs the right to make a Role and a RoleBinding there. If the namespace is missing, the command fails and names it. An update that fails this way may have changed a part of the rights already: make the namespace, or take it out of the list, and run the update again.
+
+### A Secret that is not allowed
+
+A `Repo` or `LocalResource` that names such a Secret waits:
+
+*   `Ready` is `False` with reason `Unavailable`, and `Synced` is `False`. The message is `git-provider isn't allowed to read the Secret "x" in namespace "a". An administrator has to give it that right.`
+*   The message is the same whether or not the Secret exists.
+*   Nothing is sent, committed or deleted. What was published earlier stays in the repository.
+*   It tries again by itself, and continues once the Secret is allowed. It can be deleted meanwhile.
+
+### Switching to `listed`
+
+1.  List what is in use. This prints names only and reads no Secret:
+
+    ```sh
+    kubectl get repoes.git.krateo.io,localresources.git.krateo.io -A -o json | jq -r '.items[] | .metadata.namespace as $n
+      | [.. | objects | (.secretRef?, .usernameRef?) | select(. != null) | .name] | unique | if length == 0 then "\($n)/ (no Secret)" else .[] | "\($n)/\(.)" end' | sort -u
+    ```
+
+    Every namespace with a `Repo` or a `LocalResource` is printed, also when no Secret is named: with `listed`, its ConfigMaps can be read only if the namespace is listed. The command shows what exists at that moment. If something creates these resources on demand, add the names it uses by hand.
+2.  Fill in the list while `mode` is still `cluster`.
+3.  Set `mode: listed` and update the chart. If a resource reports a Secret that is not allowed, add the name and update again.
+
+**The way back:** set `mode: cluster` and update the chart. Waiting resources continue by themselves. Before going back to a chart version without `secretAccess`, take `secretAccess` out of the values: older versions refuse a value they don't know. No `Repo`, `LocalResource` or Secret is changed in either direction.
 
 ## The server a Secret may be sent to
 

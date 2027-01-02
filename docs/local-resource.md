@@ -53,9 +53,11 @@ fromRef:
 
 Whoever may create a LocalResource can publish every object of a listed kind in its namespace. Secrets, wildcards and subresources can't be listed. Kinds that are not namespaced are never copied; don't list them.
 
-As long as a kind is not listed:
+With the chart value `secretAccess.mode: listed`, ConfigMaps and the listed kinds are read only in the namespaces that are listed: see [credentials.md](credentials.md#which-secrets-git-provider-may-read).
 
-- A LocalResource that hasn't published yet, or that has `syncEnabled: true`, is no longer synced: its `Synced` condition contains `is forbidden` and names the kind, and nothing is committed. Once the kind is listed, it continues by itself.
+As long as git-provider may not read a kind in the namespace:
+
+- A LocalResource that hasn't published yet, or that has `syncEnabled: true`, is no longer synced: its `Synced` condition names the kind and the namespace and says that an administrator has to give the right, and nothing is committed. Once the right is there, it continues by itself.
 - One that has already published and has `syncEnabled: false` stays as it is, without a message.
 
 To find the LocalResources that copy another kind:

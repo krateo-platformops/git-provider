@@ -22,7 +22,7 @@ It ships as two charts, `git-provider-crds` (the definitions) and `git-provider`
 
 - [Repo](./repo.md): templating, `enableUpdate` and `override`, branches, `.krateoignore`, an example.
 - [LocalResource](./local-resource.md): the three sources, templating, file names, `syncEnabled` and `override`, examples.
-- [Credentials and references](./credentials.md): where a Secret or a ConfigMap is read from, the servers a Secret may be sent to, redirects, upgrading.
+- [Credentials and references](./credentials.md): where a Secret or a ConfigMap is read from, which ones git-provider may read (`secretAccess`), the servers a Secret may be sent to, redirects, upgrading.
 - [llms.txt](./llms.txt): the same list for an assistant.
 
 Installing the charts and the environment variables of the controller are in the [README](../README.md). The fields of both kinds are described in the definitions in [`crds/`](../crds/).

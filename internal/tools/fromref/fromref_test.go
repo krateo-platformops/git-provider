@@ -2,9 +2,12 @@ package fromref
 
 import (
 	"context"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -229,5 +232,22 @@ func TestReaderRefusesAnObjectOutsideTheNamespaceThatComesBack(t *testing.T) {
 			require.ErrorAs(t, err, &refusal)
 			require.Nil(t, u)
 		})
+	}
+}
+
+// A read that the rights do not cover: the message names the kind, the namespace and the chart values.
+func TestReaderSaysWhichKindIsNotAllowed(t *testing.T) {
+	r, dyn := newReader(t)
+	dyn.PrependReactor("get", "deployments", func(clienttesting.Action) (bool, runtime.Object, error) {
+		return true, nil, apierrors.NewForbidden(schema.GroupResource{Group: "apps", Resource: "deployments"}, "x", errors.New("no rule"))
+	})
+	_, err := r.Get(context.Background(), ref("apps/v1", "deployments", "team-a", "x"), "team-a")
+	if err == nil || !apierrors.IsForbidden(err) {
+		t.Fatalf("got %v, want a forbidden read", err)
+	}
+	for _, want := range []string{"deployments.apps", `namespace "team-a"`, "fromRef.resources", "secretAccess", "is forbidden"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q is not in %q", want, err)
+		}
 	}
 }

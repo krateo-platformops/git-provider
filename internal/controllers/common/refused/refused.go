@@ -36,14 +36,14 @@ type Client struct {
 
 var _ reconciler.ExternalClient = (*Client)(nil)
 
-// Waiting is the external client of a resource whose Secret does not exist in its namespace. Creating
-// the Secret is enough, so Ready is not BlockedUntilSpecChange, which readers take as a failure: a
+// Waiting is the external client of a resource whose Secret does not exist in its namespace, or may not
+// be read. Creating the Secret, or giving the right, is enough, so Ready is not BlockedUntilSpecChange, which readers take as a failure: a
 // Secret can arrive after the resource that uses it. What an earlier pass said about the Secrets stays.
 type Waiting struct{ Err error }
 
 var _ reconciler.ExternalClient = (*Waiting)(nil)
 
-// Observe reports the Secret that is not there; the error makes the runtime try again.
+// Observe reports the Secret that was not read; the error makes the runtime try again.
 func (w *Waiting) Observe(_ context.Context, mg resource.Managed) (reconciler.ExternalObservation, error) {
 	if meta.WasDeleted(mg) {
 		mg.SetConditions(commonv1.Deleting())

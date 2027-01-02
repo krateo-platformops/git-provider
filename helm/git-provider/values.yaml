@@ -88,6 +88,25 @@ fromRef:
   # Example: [{apiGroup: apps, resource: deployments}]; leave apiGroup empty for the core group.
   resources: []
 
+secretAccess:
+  # Which Secrets, ConfigMaps and kinds in fromRef.resources git-provider may read. See docs/credentials.md.
+  #   cluster: those of every namespace. Deprecated: a later version removes it.
+  #   listed: only those of the namespaces below.
+  # With cluster, the list below has no effect yet: it can be filled in before the switch. Mistakes in it are
+  # refused already.
+  mode: cluster
+  # One entry for each namespace, which has to exist. git-provider may read its ConfigMaps and the kinds in
+  # fromRef.resources, and of its Secrets:
+  #   secrets: only the ones named here.
+  #   allSecrets: true: every Secret of the namespace, also those that are made later.
+  #   neither, or an empty list: none.
+  # Example:
+  # - name: team-a
+  #   secrets: [git-credentials]
+  # - name: tools
+  #   allSecrets: true
+  namespaces: []
+
 env:
   GIT_PROVIDER_DEBUG: "false"
   GIT_PROVIDER_POLL_INTERVAL: "3m"

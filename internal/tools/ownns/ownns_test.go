@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
@@ -122,4 +123,29 @@ func TestConfigMapIsReadFromTheOwnNamespaceOnly(t *testing.T) {
 	// Nil selectors are valid for Check: nothing is named.
 	require.NoError(t, CheckSecret(nil, own))
 	require.NoError(t, CheckConfigMap(nil, own))
+}
+
+// A read that the rights do not cover says who can change that, for both kinds, and is neither a
+// missing object nor a refusal of the reference.
+func TestReadThatIsNotAllowedSaysSo(t *testing.T) {
+	kube := fake.NewClientBuilder().WithInterceptorFuncs(interceptor.Funcs{
+		Get: func(_ context.Context, _ client.WithWatch, key client.ObjectKey, _ client.Object, _ ...client.GetOption) error {
+			return apierrors.NewForbidden(schema.GroupResource{Resource: "things"}, key.Name, errors.New("no rule"))
+		},
+	}).Build()
+	_, secretErr := Secret(context.Background(), kube, "team-a", secretRef("", "x"))
+	_, cmErr := ConfigMapValue(context.Background(), kube, "team-a", configMapRef("", "x"))
+	for kind, err := range map[string]error{"Secret": secretErr, "ConfigMap": cmErr} {
+		var denied *NotAllowed
+		if !errors.As(err, &denied) || Waits(err) == nil {
+			t.Fatalf("%s: %v is not a *NotAllowed that waits", kind, err)
+		}
+		want := "git-provider isn't allowed to read the " + kind + ` "x" in namespace "team-a". An administrator has to give it that right.`
+		if err.Error() != want || !apierrors.IsForbidden(err) {
+			t.Fatalf("%s: got %q, want %q", kind, err, want)
+		}
+	}
+	if Waits(errors.New("another error")) != nil {
+		t.Fatal("another error does not wait")
+	}
 }

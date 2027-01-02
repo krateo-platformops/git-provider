@@ -189,16 +189,15 @@ func (c *connector) Connect(ctx context.Context, mg resource.Managed) (reconcile
 	return ext, nil
 }
 
-// refusedOr turns a refusal, or a Secret that is not there, into the external client that reports it,
+// refusedOr turns a refusal, or a Secret that is not there or may not be read, into the external client that reports it,
 // and any other error into a failed connect.
 func refusedOr(err, failed error) (reconciler.ExternalClient, error) {
 	var own *ownns.Refusal
 	if errors.As(err, &own) {
 		return &refused.Client{Err: err}, nil
 	}
-	var missing *ownns.Missing
-	if errors.As(err, &missing) {
-		return &refused.Waiting{Err: missing}, nil
+	if waits := ownns.Waits(err); waits != nil {
+		return &refused.Waiting{Err: waits}, nil
 	}
 	return nil, failed
 }
