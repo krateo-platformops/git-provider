@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/validation/path"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -132,6 +133,11 @@ func (r *Reader) Get(ctx context.Context, ref *localResourcev1alpha1.ResourceRef
 	gv, version := splitAPIVersion(ref.ApiVersion)
 	gvr := schema.GroupVersionResource{Group: gv, Version: version, Resource: ref.Resource}
 	u, err := r.Dynamic.Resource(gvr).Namespace(ref.Namespace).Get(ctx, ref.Name, metav1.GetOptions{})
+	if apierrors.IsForbidden(err) {
+		return nil, fmt.Errorf("git-provider isn't allowed to read %s in namespace %q: an administrator has to give it that right in the values of the git-provider chart, "+
+			"with fromRef.resources for the kind (ConfigMaps need no entry) and secretAccess for the namespace: %w",
+			gvr.GroupResource(), ref.Namespace, err)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("unable to get referenced resource %s/%s: %w", ref.Namespace, ref.Name, err)
 	}

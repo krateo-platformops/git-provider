@@ -31,6 +31,8 @@ For detailed configuration, templating rules, and synchronization behavior, plea
 
 **Credentials:** a `Repo` or `LocalResource` uses only Secrets of its own namespace. Create the Secret there and name it in the resource; until it exists, `Ready` is `False` and the message says which Secret is missing.
 
+**Rights:** by default git-provider may read every Secret of the cluster. The chart value `secretAccess` limits it to the Secrets you name: see [Which Secrets git-provider may read](docs/credentials.md#which-secrets-git-provider-may-read).
+
 All pages: [docs/index.md](docs/index.md).
 
 ## Environment Variables

@@ -1,3 +1,6 @@
+{{- $mode := include "git-provider.secretAccessMode" . }}
+{{- /* Here for both modes: a wrong entry is refused also when no namespace is listed. */}}
+{{- $fromRef := include "git-provider.fromRefRules" . }}
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -23,21 +26,17 @@ rules:
     verbs: ["get", "patch", "update"]
 
   - apiGroups: [""]
-    resources: ["secrets", "configmaps"]
-    verbs: ["get", "list", "watch"]
-
-  - apiGroups: [""]
     resources: ["events"]
     verbs: ["create", "patch", "update"]
 
   - apiGroups: ["events.k8s.io"]
     resources: ["events"]
     verbs: ["create", "patch", "update"]
-  {{- range (.Values.fromRef).resources }}
-  {{- include "git-provider.checkFromRefResource" . }}
+  {{- if eq $mode "cluster" }}
 
-  # fromRef.resources: a kind that a LocalResource may copy, besides ConfigMaps
-  - apiGroups: [{{ .apiGroup | default "" | quote }}]
-    resources: [{{ .resource | quote }}]
+  # secretAccess.mode cluster: every Secret and ConfigMap of the cluster
+  - apiGroups: [""]
+    resources: ["secrets", "configmaps"]
     verbs: ["get"]
+  {{- $fromRef | nindent 2 }}
   {{- end }}

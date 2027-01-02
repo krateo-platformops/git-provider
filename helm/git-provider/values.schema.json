@@ -221,6 +221,56 @@
         }
       }
     },
+    "secretAccess": {
+      "type": "object",
+      "title": "Secret access",
+      "description": "Which Secrets, ConfigMaps and kinds in fromRef.resources git-provider may read.",
+      "additionalProperties": false,
+      "properties": {
+        "mode": {
+          "type": "string",
+          "title": "Mode",
+          "description": "cluster: those of every namespace (deprecated, a later version removes it). listed: only those of the namespaces in namespaces.",
+          "enum": [
+            "cluster",
+            "listed"
+          ]
+        },
+        "namespaces": {
+          "type": "array",
+          "title": "Listed namespaces",
+          "description": "One entry for each namespace, which has to exist. Its ConfigMaps and the kinds in fromRef.resources may be read, and the Secrets that the entry names. No effect with mode cluster.",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["name"],
+            "properties": {
+              "name": {
+                "type": "string",
+                "title": "Namespace",
+                "maxLength": 63,
+                "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?$"
+              },
+              "secrets": {
+                "type": "array",
+                "title": "Secrets",
+                "description": "Names of the Secrets that may be read. Empty: none. Not together with allSecrets.",
+                "items": {
+                  "type": "string",
+                  "maxLength": 253,
+                  "pattern": "^[a-z0-9]([-a-z0-9]*[a-z0-9])?(\\.[a-z0-9]([-a-z0-9]*[a-z0-9])?)*$"
+                }
+              },
+              "allSecrets": {
+                "type": "boolean",
+                "title": "All Secrets",
+                "description": "true: every Secret of this namespace may be read, also those that are made later."
+              }
+            }
+          }
+        }
+      }
+    },
     "env": {
       "type": "object",
       "title": "Environment variables",

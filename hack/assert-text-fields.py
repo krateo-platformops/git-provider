@@ -32,9 +32,10 @@ def one(docs, kind):
 
 def names(docs):
     """Every place that carries the full name."""
-    dep, crb = one(docs, "Deployment"), one(docs, "ClusterRoleBinding")
+    dep, crb, rb = one(docs, "Deployment"), one(docs, "ClusterRoleBinding"), one(docs, "RoleBinding")
     out = [d["metadata"]["name"] for d in docs]
     out += [crb["roleRef"]["name"], crb["subjects"][0]["name"], pod(docs)["serviceAccountName"]]
+    out += [rb["roleRef"]["name"], rb["subjects"][0]["name"]]
     out += [container(docs)["envFrom"][0]["configMapRef"]["name"], one(docs, "HorizontalPodAutoscaler")["spec"]["scaleTargetRef"]["name"]]
     return out + [dep["metadata"]["name"]]
 
@@ -64,12 +65,19 @@ FIELDS = {
     "fullnameOverride": (names, True),
     # the pod, the account that is created and the one that gets the role
     "serviceAccount.name": (lambda d: [pod(d)["serviceAccountName"], one(d, "ServiceAccount")["metadata"]["name"],
-                                       one(d, "ClusterRoleBinding")["subjects"][0]["name"]], True),
+                                       one(d, "ClusterRoleBinding")["subjects"][0]["name"],
+                                       one(d, "RoleBinding")["subjects"][0]["name"]], True),
     "image.repository": (lambda d: [container(d)["image"].rsplit(":", 1)[0]], True),
     "image.tag": (lambda d: [container(d)["image"].split(":", 1)[1]], True),
     "image.pullPolicy": (lambda d: [container(d)["imagePullPolicy"]], True),
 }
 FIELDS.update({"env." + e: (env(e), False) for e in ENV})
+# Values that choose something and are written nowhere: the schema and the template refuse any other text.
+CHOICES = {"secretAccess.mode"}
+
+
+# every kind of object that the chart can render, once
+EVERYTHING = {"autoscaling": {"enabled": True}, "secretAccess": {"mode": "listed", "namespaces": [{"name": "listed"}]}}
 
 
 def strings(schema, prefix=""):
@@ -83,7 +91,7 @@ def values(path, text):
     out = text
     for key in reversed(path.split(".")):
         out = {key: out}
-    return {"autoscaling": {"enabled": True}, **out}
+    return {**EVERYTHING, **out}
 
 
 # helm refuses the CHART_VERSION placeholder, so a copy with a version in it is rendered.
@@ -106,8 +114,8 @@ def helm(vals, *flags, release="r", namespace="ns"):
 
 with open(os.path.join(copy, "values.schema.json")) as f:
     listed = set(strings(json.load(f)))
-if listed != set(FIELDS):
-    sys.exit("string values that differ between the schema and this check: %s" % sorted(listed ^ set(FIELDS)))
+if listed != set(FIELDS) | CHOICES:
+    sys.exit("string values that differ between the schema and this check: %s" % sorted(listed ^ (set(FIELDS) | CHOICES)))
 plain = helm({})
 if plain.returncode:
     sys.exit("the chart does not render with its defaults: %s" % plain.stderr)
@@ -121,7 +129,7 @@ for path, (read, is_name) in FIELDS.items():
     # the key of an environment variable is a text too
     cases = [(values(path, t), read, t) for t in TEXTS]
     if path == "env.HOME":
-        cases += [({"autoscaling": {"enabled": True}, "env": {t: "v"}}, lambda d, t=t: [k for k in one(d, "ConfigMap")["data"] if k == t] or [None], t) for t in TEXTS]
+        cases += [({**EVERYTHING, "env": {t: "v"}}, lambda d, t=t: [k for k in one(d, "ConfigMap")["data"] if k == t] or [None], t) for t in TEXTS]
     for vals, back, text in cases:
         r = helm(vals, "--skip-schema-validation")
         if r.returncode:
@@ -134,8 +142,15 @@ for path, (read, is_name) in FIELDS.items():
             errors.append("%s=%r comes back as %r in %d of %d places" % (path, text, wrong[0], len(wrong), len(got)))
         checked += len(got)
 
+for path in sorted(CHOICES):
+    for flags in ([], ["--skip-schema-validation"]):
+        for t in TEXTS + [""]:
+            r = helm(values(path, t), *flags)
+            if r.returncode == 0 or path.split(".")[-1] not in r.stderr:
+                errors.append("%s=%r is accepted %s" % (path, t, " ".join(flags)))
+
 # the names of the release and its namespace are texts too
-r = helm({}, release="123", namespace="456")
+r = helm(EVERYTHING, release="123", namespace="456")
 if r.returncode:
     errors.append("release 123 in namespace 456 does not render: %s" % r.stderr.strip().splitlines()[0])
 else:
@@ -143,10 +158,10 @@ else:
     got = [d["metadata"]["labels"]["app.kubernetes.io/instance"] for d in docs]
     if set(got) != {"123"}:
         errors.append("release 123: the instance label comes back as %r" % got[0])
-    space = one(docs, "ClusterRoleBinding")["subjects"][0]["namespace"]
-    if space != "456":
-        errors.append("namespace 456 comes back as %r" % space)
-    checked += len(got) + 1
+    spaces = [one(docs, kind)["subjects"][0]["namespace"] for kind in ("ClusterRoleBinding", "RoleBinding")]
+    if spaces != ["456", "456"]:
+        errors.append("namespace 456 comes back as %r" % spaces)
+    checked += len(got) + len(spaces)
 
 # create false: refused without a name, by the schema and by the template; with a name, the pod and the role use it
 for flags in ([], ["--skip-schema-validation"]):
@@ -167,4 +182,4 @@ else:
 if errors:
     print("\n".join(errors))
     sys.exit(1)
-print("ok: %d values read back unchanged, %d string values listed" % (checked, len(FIELDS)))
+print("ok: %d values read back unchanged, %d string values listed" % (checked, len(listed)))

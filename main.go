@@ -7,8 +7,10 @@ import (
 	"os"
 	"time"
 
+	corev1 "k8s.io/api/core/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	"github.com/go-logr/logr"
 	"github.com/krateo-platformops/plumbing/env"
@@ -96,6 +98,7 @@ func main() {
 		Cache: cache.Options{
 			SyncPeriod: syncPeriod,
 		},
+		Client: clientOptions(),
 		Metrics: metricsserver.Options{
 			BindAddress: ":8080",
 		},
@@ -140,5 +143,16 @@ func main() {
 	if err := mgr.Start(ctrl.SetupSignalHandler()); err != nil {
 		log.Error(err, "Cannot start controller manager")
 		os.Exit(1)
+	}
+}
+
+// clientOptions has the manager's client read Secrets and ConfigMaps from the API server, one by
+// name. Through the cache, the first read would list and watch those of the whole cluster, and keep
+// them in memory.
+func clientOptions() client.Options {
+	return client.Options{
+		Cache: &client.CacheOptions{
+			DisableFor: []client.Object{&corev1.Secret{}, &corev1.ConfigMap{}},
+		},
 	}
 }

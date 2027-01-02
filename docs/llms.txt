@@ -5,7 +5,7 @@
 docs/index.md: the map of these docs, what the two kinds do
 docs/repo.md: the Repo kind: templating engines and values, enableUpdate and override with a behavior matrix, authentication methods, branches, Azure DevOps, .krateoignore, example
 docs/local-resource.md: the LocalResource kind: sources fromYaml, fromRef and fromString, file names, templating and delimiters, syncEnabled and override with a behavior matrix, examples
-docs/credentials.md: where a Secret or ConfigMap is read from, the annotation git.krateo.io/server-host and the condition CredentialServerNamed, credentials.requireServerHost, redirects, upgrading
+docs/credentials.md: where a Secret or ConfigMap is read from, the chart value secretAccess (which Secrets git-provider may read), the annotation git.krateo.io/server-host and the condition CredentialServerNamed, credentials.requireServerHost, redirects, upgrading
 README.md: installation, the environment variables of the controller
 SECURITY.md: how to report a security problem
 crds/git.krateo.io_repoes.yaml: every field of Repo
